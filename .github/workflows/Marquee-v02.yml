@@ -1,4 +1,4 @@
-name: Marquee 0.2 Windows
+name: Marquee 0.3 Windows
 on:
   workflow_dispatch:
   push:
@@ -8,10 +8,13 @@ permissions:
   contents: read
 jobs:
   portable:
-    if: github.event_name == 'workflow_dispatch' || github.event.before == 'e041f6324db69013b144ce57f8fe8699cc6fb120'
+    if: github.event_name == 'workflow_dispatch' || github.event.before == 'c28b1f3523cb529a9a7ff1ede3c8dbf10a5542d5'
     runs-on: windows-2022
     timeout-minutes: 90
     env:
+      # Public client configuration from github.com/NuvioMedia/self-host/blob/main/.env.example
+      NUVIO_SUPABASE_URL: 'https://api.nuvio.tv'
+      NUVIO_SUPABASE_ANON_KEY: 'sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN'
       GIT_CONFIG_COUNT: '1'
       GIT_CONFIG_KEY_0: core.autocrlf
       GIT_CONFIG_VALUE_0: 'false'
@@ -809,14 +812,20 @@ jobs:
         run: |
           & ./gradlew.bat :composeApp:desktopTest --tests "com.nuvio.app.features.home.Marquee*Test" :composeApp:createDistributable "-Pnuvio.webview2.dir=$env:WEBVIEW2_ROOT" "-Pcompose.desktop.packaging.checkJdkVendor=false" "-Dorg.gradle.jvmargs=-Xmx5g -Dfile.encoding=UTF-8" "-Pkotlin.compiler.execution.strategy=in-process" --max-workers=2 --no-daemon --no-configuration-cache --stacktrace --console=plain 2>&1 | Tee-Object -FilePath build-log.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify generated official account configuration
+        shell: pwsh
+        run: |
+          $config = Get-Content -Raw 'composeApp/build/generated/runtime-config/kotlin/com/nuvio/app/core/network/SupabaseConfig.kt'
+          if ($env:NUVIO_SUPABASE_URL -cne 'https://api.nuvio.tv' -or !$config.Contains('const val URL = "' + $env:NUVIO_SUPABASE_URL + '"')) { throw 'Incorrect account server' }
+          if (!$env:NUVIO_SUPABASE_ANON_KEY.StartsWith('sb_publishable_') -or !$config.Contains('const val ANON_KEY = "' + $env:NUVIO_SUPABASE_ANON_KEY + '"')) { throw 'Missing publishable client key' }
           $dir = 'composeApp/build/compose/binaries/main/app/Nuvio'
           if (!(Test-Path "$dir/Nuvio.exe")) { throw 'Missing Windows launcher' }
           Copy-Item LICENSE "$dir/LICENSE.txt"
-          "Marquee 0.2 - independent test build. Close official Nuvio before opening Nuvio.exe. F11 switches full screen. Configure your sources, then see the Marquee section of poster settings." | Set-Content "$dir/START-HERE.txt"
+          "Marquee 0.3 - independent test build. Close official Nuvio before opening Nuvio.exe. F11 switches full screen. Sign in with your existing Nuvio account and select your usual profile. See the Marquee section of poster settings." | Set-Content "$dir/START-HERE.txt"
       - name: Save Windows application
         uses: actions/upload-artifact@v7
         with:
-          name: Marquee-Windows-x64
+          name: Marquee-0.3-Windows-x64
           path: composeApp/build/compose/binaries/main/app/Nuvio/
           if-no-files-found: error
           retention-days: 7
