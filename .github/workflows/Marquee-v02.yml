@@ -1,1 +1,828 @@
-
+name: Marquee 0.2 Windows
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/Marquee-v02.yml']
+permissions:
+  contents: read
+jobs:
+  portable:
+    if: github.event_name == 'workflow_dispatch' || github.event.before == 'd1d346d8a53328631b030711269e682f646d34c6'
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      GIT_LFS_SKIP_SMUDGE: '1'
+    steps:
+      - name: Get pinned Nuvio Desktop
+        uses: actions/checkout@v6
+        with:
+          repository: NuvioMedia/NuvioDesktop
+          ref: 1d282e566d35438e20906bf5e71ac8cabef03797
+          persist-credentials: false
+      - name: Apply Marquee changes
+        shell: bash
+        run: |
+          set -eu
+          cat > marquee.patch <<'END_PATCH'
+          diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/AppShellComponents.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/AppShellComponents.kt
+          index d96584c..f9fc318 100644
+          --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/AppShellComponents.kt
+          +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/AppShellComponents.kt
+          @@ -1,3 +1,4 @@
+          +// Marquee desktop fork, modified 2026-12-25. See MARQUEE.md.
+           package com.nuvio.app
+           
+           import androidx.compose.animation.AnimatedVisibility
+          @@ -178,6 +179,7 @@ internal data class AppTabActions(
+               val onConnectCloudClick: (() -> Unit)? = null,
+               val onDownloadsClick: () -> Unit = {},
+               val onCalendarClick: () -> Unit = {},
+          +    val onMarqueePlay: ((ContinueWatchingItem) -> Unit)? = null,
+               val onContinueWatchingClick: ((ContinueWatchingItem) -> Unit)? = null,
+               val onContinueWatchingLongPress: ((ContinueWatchingItem) -> Unit)? = null,
+               val onSwitchProfile: (() -> Unit)? = null,
+          @@ -256,6 +258,7 @@ internal fun AppTabHost(
+                                       onCatalogClick = actions.onCatalogClick,
+                                       onPosterClick = actions.onPosterClick,
+                                       onPosterLongClick = actions.onPosterLongClick,
+          +                            onMarqueePlay = actions.onMarqueePlay,
+                                       onContinueWatchingClick = actions.onContinueWatchingClick,
+                                       onContinueWatchingLongPress = actions.onContinueWatchingLongPress,
+                                       continueWatchingDisintegrationRequest = state.continueWatchingDisintegrationRequest,
+          diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/MainAppContent.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/MainAppContent.kt
+          index a5bd600..f5c1173 100644
+          --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/MainAppContent.kt
+          +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/MainAppContent.kt
+          @@ -1,3 +1,4 @@
+          +// Marquee desktop fork, modified 2026-12-25. See MARQUEE.md.
+           package com.nuvio.app
+           
+           import androidx.compose.animation.ExperimentalSharedTransitionApi
+          @@ -1658,6 +1659,7 @@ internal fun MainAppContent(
+                                           },
+                                           onDownloadsClick = { navController.navigate(DownloadsRoute(downloadsTitle)) },
+                                           onCalendarClick = { navController.navigate(CalendarRoute(calendarTitle)) },
+          +                                onMarqueePlay = { item -> openContinueWatching(item, false, false) },
+                                           onContinueWatchingClick = onContinueWatchingClick,
+                                           onContinueWatchingLongPress = onContinueWatchingLongPress,
+                                           onSwitchProfile = onSwitchProfile,
+          diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/core/ui/PosterCardStyleRepository.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/core/ui/PosterCardStyleRepository.kt
+          index b4fa03b..85bbe02 100644
+          --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/core/ui/PosterCardStyleRepository.kt
+          +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/core/ui/PosterCardStyleRepository.kt
+          @@ -1,3 +1,4 @@
+          +// Marquee desktop fork, modified 2026-12-25. See MARQUEE.md.
+           package com.nuvio.app.core.ui
+           
+           import com.nuvio.app.features.details.MetaScreenBackgroundMode
+          @@ -52,6 +53,9 @@ private data class StoredPosterCardStylePreferences(
+               val homeBackgroundMode: String? = null,
+               val alwaysShowLandscapeClearlogo: Boolean = false,
+               val animatedArtworkMode: String = AnimatedArtworkMode.Always.name,
+          +    val marqueeRank: Boolean = true,
+          +    val marqueePicks: Boolean = true,
+          +    val marqueeShort: Boolean = true,
+               val showLibraryBadge: Boolean = true,
+           )
+           
+          @@ -70,6 +74,9 @@ data class PosterCardStyleUiState(
+               val homeBackgroundMode: MetaScreenBackgroundMode = DefaultHomeBackgroundMode,
+               val alwaysShowLandscapeClearlogo: Boolean = false,
+               val animatedArtworkMode: AnimatedArtworkMode = AnimatedArtworkMode.Always,
+          +    val marqueeRank: Boolean = true,
+          +    val marqueePicks: Boolean = true,
+          +    val marqueeShort: Boolean = true,
+               val showLibraryBadge: Boolean = true,
+           )
+           
+          @@ -205,6 +212,38 @@ object PosterCardStyleRepository {
+                   persist()
+               }
+           
+          +    private fun marqueeStyle(base: PosterCardStyleUiState) = base.copy(
+          +        widthDp = 140, heightDp = 210, cornerRadiusDp = 8,
+          +        catalogLandscapeModeEnabled = true, alwaysShowLandscapeClearlogo = true,
+          +        hoverPreviewEnabled = true, hoverPreviewOpenDelayMillis = 500,
+          +        hoverPreviewTrailerEnabled = true, hoverPreviewTrailerSoundEnabled = false,
+          +        homeHeroTrailerEnabled = true, homeBackgroundMode = MetaScreenBackgroundMode.Cinematic,
+          +    )
+          +
+          +    fun setMarqueeRank(enabled: Boolean) {
+          +        ensureLoaded()
+          +        _uiState.value = _uiState.value.copy(marqueeRank = enabled)
+          +        persist()
+          +    }
+          +
+          +    fun setMarqueePicks(enabled: Boolean) {
+          +        ensureLoaded()
+          +        _uiState.value = _uiState.value.copy(marqueePicks = enabled)
+          +        persist()
+          +    }
+          +
+          +    fun setMarqueeShort(enabled: Boolean) {
+          +        ensureLoaded()
+          +        _uiState.value = _uiState.value.copy(marqueeShort = enabled)
+          +        persist()
+          +    }
+          +
+          +    fun applyMarquee() {
+          +        ensureLoaded()
+          +        _uiState.value = marqueeStyle(_uiState.value)
+          +        persist()
+          +    }
+          +
+               fun resetToDefaults() {
+                   ensureLoaded()
+                   val defaults = PosterCardStyleUiState(
+          @@ -227,7 +266,8 @@ object PosterCardStyleRepository {
+           
+                   val payload = PosterCardStyleStorage.loadPayload().orEmpty().trim()
+                   if (payload.isEmpty()) {
+          -            _uiState.value = PosterCardStyleUiState()
+          +            val defaults = PosterCardStyleUiState()
+          +            _uiState.value = if (com.nuvio.app.isDesktop) marqueeStyle(defaults) else defaults
+                       return
+                   }
+           
+          @@ -261,6 +301,9 @@ object PosterCardStyleRepository {
+                           animatedArtworkMode = AnimatedArtworkMode.entries
+                               .firstOrNull { it.name == stored.animatedArtworkMode }
+                               ?: AnimatedArtworkMode.Always,
+          +                marqueeRank = stored.marqueeRank,
+          +                marqueePicks = stored.marqueePicks,
+          +                marqueeShort = stored.marqueeShort,
+                           showLibraryBadge = stored.showLibraryBadge,
+                       )
+                   } else {
+          @@ -286,6 +329,9 @@ object PosterCardStyleRepository {
+                               homeBackgroundMode = MetaScreenBackgroundMode.persist(_uiState.value.homeBackgroundMode),
+                               alwaysShowLandscapeClearlogo = _uiState.value.alwaysShowLandscapeClearlogo,
+                               animatedArtworkMode = _uiState.value.animatedArtworkMode.name,
+          +                    marqueeRank = _uiState.value.marqueeRank,
+          +                    marqueePicks = _uiState.value.marqueePicks,
+          +                    marqueeShort = _uiState.value.marqueeShort,
+                               showLibraryBadge = _uiState.value.showLibraryBadge,
+                           ),
+                       ),
+          diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/HomeScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/HomeScreen.kt
+          index 272afaa..0bd569f 100644
+          --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/HomeScreen.kt
+          +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/HomeScreen.kt
+          @@ -1,3 +1,4 @@
+          +// Marquee desktop fork, modified 2026-12-25. See MARQUEE.md.
+           package com.nuvio.app.features.home
+           
+           import androidx.compose.foundation.MutatePriority
+          @@ -148,6 +149,7 @@ fun HomeScreen(
+               onCatalogClick: ((HomeCatalogSection) -> Unit)? = null,
+               onPosterClick: ((MetaPreview) -> Unit)? = null,
+               onPosterLongClick: ((MetaPreview) -> Unit)? = null,
+          +    onMarqueePlay: ((ContinueWatchingItem) -> Unit)? = null,
+               onContinueWatchingClick: ((ContinueWatchingItem) -> Unit)? = null,
+               onContinueWatchingLongPress: ((ContinueWatchingItem) -> Unit)? = null,
+               continueWatchingDisintegrationRequest: DisintegrationRequest<String>? = null,
+          @@ -1065,6 +1067,36 @@ fun HomeScreen(
+               BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+                   val homeSectionPadding = homeSectionHorizontalPaddingForWidth(maxWidth.value)
+                   val posterCardStyle = rememberPosterCardStyleUiState()
+          +        val visibleProgress = if (continueWatchingPreferences.isVisible) continueWatchingItems else emptyList()
+          +        val marqueePlayback = remember(visibleProgress, onMarqueePlay) {
+          +            MarqueePlayback(visibleProgress, onMarqueePlay)
+          +        }
+          +        val discovery = remember(
+          +            enabledHomeItems, sectionsMap, watchedUiState, fullyWatchedSeriesKeys,
+          +            visibleProgress, posterCardStyle, activeProfileId, continueWatchingPreferences.isVisible,
+          +        ) {
+          +            if (!isDesktop) emptyList() else {
+          +                val sources = enabledHomeItems.filterNot { it.isCollection }.mapNotNull { sectionsMap[it.key] }
+          +                val titles = sources.flatMap { it.items }
+          +                val seen = titles.filter {
+          +                    com.nuvio.app.features.watching.application.WatchingState.isPosterWatched(
+          +                        watchedKeys = watchedUiState.watchedKeys,
+          +                        item = it,
+          +                        fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
+          +                    )
+          +                }.map { it.stableKey() }.toSet()
+          +                val recent = visibleProgress.map { "${it.parentMetaType}:${it.parentMetaId}" } +
+          +                    watchedUiState.items.sortedByDescending { it.markedAtEpochMs }.take(50).map { "${it.type}:${it.id}" }
+          +                val base = sources.firstOrNull()
+          +                if (base == null) emptyList() else marqueeRows(
+          +                    titles, recent, seen, posterCardStyle.marqueeRank,
+          +                    posterCardStyle.marqueePicks && continueWatchingPreferences.isVisible, posterCardStyle.marqueeShort,
+          +                ).map { row ->
+          +                    base.copy(key = row.key, title = row.title, items = row.titles,
+          +                        availableItemCount = row.titles.size, hasMore = false)
+          +                }
+          +            }
+          +        }
+                   if (isDesktop && sectionsMap.isNotEmpty()) {
+                       val platformContext = coil3.compose.LocalPlatformContext.current
+                       val isLandscapeMode = posterCardStyle.catalogLandscapeModeEnabled
+          @@ -1206,7 +1238,10 @@ fun HomeScreen(
+                                           sectionPadding = if (isDesktop) homeSectionPadding else null,
+                                       )
+           
+          -                            homeUiState.heroItems.isNotEmpty() -> HomeHeroSection(
+          +                            homeUiState.heroItems.isNotEmpty() -> androidx.compose.runtime.CompositionLocalProvider(
+          +                                LocalMarqueePlayback provides marqueePlayback,
+          +                            ) {
+          +                                HomeHeroSection(
+                                           items = homeHeroState.items,
+                                           backdrop = backdrop,
+                                           modifier = Modifier,
+          @@ -1219,7 +1254,8 @@ fun HomeScreen(
+                                           showMdbListRatings = homeHeroState.showMdbListRatings,
+                                           ratingOrder = homeHeroState.ratingOrder,
+                                           onItemClick = onPosterClick,
+          -                            )
+          +                                )
+          +                            }
+           
+                                       else -> HomeHeroReservedSpace(
+                                           modifier = Modifier,
+          @@ -1373,6 +1409,21 @@ fun HomeScreen(
+                                   disintegrationRequest = continueWatchingDisintegrationRequest,
+                               )
+           
+          +                    discovery.forEach { extra ->
+          +                        item(key = extra.key, contentType = "catalog") {
+          +                            androidx.compose.runtime.CompositionLocalProvider(LocalMarqueePlayback provides marqueePlayback) {
+          +                                HomeCatalogRowSection(
+          +                                    section = extra,
+          +                                    modifier = Modifier.padding(bottom = 12.dp),
+          +                                    sectionPadding = homeSectionPadding,
+          +                                    watchedKeys = watchedUiState.watchedKeys,
+          +                                    fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
+          +                                    onPosterClick = onPosterClick,
+          +                                    onPosterLongClick = onPosterLongClick,
+          +                                )
+          +                            }
+          +                        }
+          +                    }
+                               keyedEnabledHomeItems.forEach { keyedSettingsItem ->
+                                   val settingsItem = keyedSettingsItem.value
+                                   if (settingsItem.isCollection) {
+          @@ -1399,6 +1450,7 @@ fun HomeScreen(
+                                                       null
+                                                   }
+                                               }
+          +                                    androidx.compose.runtime.CompositionLocalProvider(LocalMarqueePlayback provides marqueePlayback) {
+                                               HomeCatalogRowSection(
+                                                   section = section,
+                                                   entries = if (isDesktop) {
+          @@ -1416,6 +1468,7 @@ fun HomeScreen(
+                                                   onPosterClick = onPosterClick,
+                                                   onPosterLongClick = onPosterLongClick,
+                                               )
+          +                                    }
+                                           }
+                                       }
+                                   }
+          @@ -2467,3 +2520,5 @@ private fun List<ManagedAddon>.toHomeAddonSignals(): HomeAddonSignals =
+                   manifestsLoading = any { it.isRefreshing },
+                   manifestErrorMessage = firstEnabledManifestError(),
+               )
+          +
+          +internal val LocalMarqueePlayback = androidx.compose.runtime.compositionLocalOf<MarqueePlayback?> { null }
+          diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueePlayback.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueePlayback.kt
+          new file mode 100644
+          index 0000000..f4fe232
+          --- /dev/null
+          +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueePlayback.kt
+          @@ -0,0 +1,43 @@
+          +// Marquee desktop fork, 2026-12-25. GPL-3.0.
+          +package com.nuvio.app.features.home
+          +
+          +import com.nuvio.app.features.watchprogress.ContinueWatchingItem
+          +
+          +
+          +internal class MarqueePlayback(
+          +    private val progress: List<ContinueWatchingItem>,
+          +    val launch: ((ContinueWatchingItem) -> Unit)?,
+          +) {
+          +    // Use Nuvio's exact episode, cloud ID and resume offset whenever available.
+          +    fun target(item: MetaPreview): ContinueWatchingItem? {
+          +        if (item.id.isBlank()) return null
+          +        progress.firstOrNull {
+          +            it.parentMetaId == item.id && it.parentMetaType == item.type && it.videoId.isNotBlank()
+          +        }?.let { return it }
+          +        // Never invent an episode or a provider-specific playback identifier.
+          +        if (item.type != "movie" || !Regex("tt[0-9]+").matches(item.id)) return null
+          +        return ContinueWatchingItem(
+          +            parentMetaId = item.id, parentMetaType = item.type, videoId = item.id,
+          +            title = item.name, subtitle = "", imageUrl = item.banner ?: item.poster,
+          +            logo = item.logo, poster = item.poster, background = item.banner,
+          +            resumePositionMs = 0L, durationMs = 0L, progressFraction = 0f,
+          +        )
+          +    }
+          +}
+          +
+          +internal fun ContinueWatchingItem.marqueeProgress(): Float {
+          +    if (isNextUp) return 0f
+          +    val fraction = resumeProgressFraction?.takeIf { it.isFinite() && it > 0f }
+          +        ?: if (durationMs > 0 && resumePositionMs > 0) resumePositionMs.toFloat() / durationMs
+          +        else progressFraction
+          +    return if (fraction.isFinite()) fraction.coerceIn(0f, 1f) else 0f
+          +}
+          +
+          +internal fun ContinueWatchingItem.marqueeLabel(): String {
+          +    val action = when {
+          +        isNextUp -> "Next episode"
+          +        resumePositionMs > 0 || marqueeProgress() > 0f -> "Resume"
+          +        else -> "Play"
+          +    }
+          +    return if (seasonNumber != null && episodeNumber != null) "$action  S${seasonNumber} E${episodeNumber}" else action
+          +}
+          diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeRows.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeRows.kt
+          new file mode 100644
+          index 0000000..4a5f27b
+          --- /dev/null
+          +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeRows.kt
+          @@ -0,0 +1,66 @@
+          +// Marquee desktop fork, 2026-12-25. GPL-3.0.
+          +package com.nuvio.app.features.home
+          +
+          +internal data class MarqueeRow(val key: String, val title: String, val titles: List<MetaPreview>)
+          +
+          +private fun MetaPreview.score(): Double? =
+          +    imdbRating?.trim()?.replace(',', '.')?.toDoubleOrNull()?.takeIf { it in 0.1..10.0 }
+          +
+          +private fun MetaPreview.tags() = genres.map { it.trim().lowercase() }.filter { it.isNotBlank() }.distinct()
+          +
+          +// Pure per-profile selection. No external calls, global caches or cross-profile history.
+          +internal fun marqueeRows(
+          +    loaded: List<MetaPreview>,
+          +    recent: List<String>,
+          +    watched: Set<String>,
+          +    showRank: Boolean,
+          +    showPicks: Boolean,
+          +    showShort: Boolean,
+          +): List<MarqueeRow> {
+          +    if (!showRank && !showPicks && !showShort) return emptyList()
+          +    val pool = loaded.filter { it.id.isNotBlank() && it.type in listOf("movie", "series") }
+          +        .distinctBy { it.stableKey() }
+          +    val byId = pool.associateBy { it.stableKey() }
+          +    val used = (watched + recent).toMutableSet()
+          +    val rows = mutableListOf<MarqueeRow>()
+          +    fun add(key: String, title: String, entries: List<MetaPreview>) {
+          +        if (entries.isEmpty()) return
+          +        rows += MarqueeRow(key, title, entries)
+          +        entries.forEach { used.add(it.stableKey()) }
+          +    }
+          +    if (showPicks) {
+          +        val seed = recent.asSequence().mapNotNull { byId[it] }.firstOrNull { it.tags().isNotEmpty() }
+          +        if (seed != null) {
+          +            val tags = seed.tags().toSet()
+          +            val matches = pool.filter { it.stableKey() !in used }
+          +                .map { it to it.tags().count(tags::contains) }.filter { it.second > 0 }
+          +                .sortedWith(compareByDescending<Pair<MetaPreview, Int>> { it.second }
+          +                    .thenByDescending { it.first.score() ?: 0.0 })
+          +                .take(12).map { it.first }
+          +            add("marquee:similar", "More like ${seed.name}", matches)
+          +        }
+          +    }
+          +    if (showRank) {
+          +        val ranked = pool.filter { it.score() != null && it.stableKey() !in used }
+          +            .sortedWith(compareByDescending<MetaPreview> { it.score() }
+          +                .thenByDescending { it.voteCount ?: 0 }.thenBy { it.name })
+          +            .take(10)
+          +        add("marquee:rank", if (ranked.size == 10) "Top 10 by rating" else "Highly rated", ranked)
+          +    }
+          +    if (showShort) {
+          +        val minutes = Regex("""^(\d{1,3})\s*(?:m|min|mins|minutes)?$""")
+          +        val hours = Regex("""^(\d)\s*(?:h|hr)\s*(?:(\d{1,2})\s*(?:m|min|mins)?)?$""")
+          +        val quick = pool.filter {
+          +            if (it.type != "movie" || it.stableKey() in used) return@filter false
+          +            val raw = it.runtime?.trim()?.lowercase() ?: return@filter false
+          +            val duration = minutes.matchEntire(raw)?.groupValues?.get(1)?.toIntOrNull()
+          +                ?: hours.matchEntire(raw)?.let { match ->
+          +                    val m = match.groupValues[2].toIntOrNull() ?: 0
+          +                    if (m > 59) null else match.groupValues[1].toInt() * 60 + m
+          +                }
+          +            duration != null && duration in 1..89
+          +        }.take(16)
+          +        add("marquee:short", "Movies under 90 minutes", quick)
+          +    }
+          +    return rows
+          +}
+          diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeCatalogSection.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeCatalogSection.kt
+          index e41002d..b82ce75 100644
+          --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeCatalogSection.kt
+          +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeCatalogSection.kt
+          @@ -1,5 +1,16 @@
+          +// Marquee desktop fork, modified 2026-12-25. GPL-3.0.
+           package com.nuvio.app.features.home.components
+           
+          +import androidx.compose.foundation.layout.Box
+          +import androidx.compose.foundation.background
+          +import androidx.compose.foundation.layout.padding
+          +import androidx.compose.foundation.shape.RoundedCornerShape
+          +import androidx.compose.material3.Text
+          +import androidx.compose.ui.Alignment
+          +import androidx.compose.ui.graphics.Color
+          +import androidx.compose.ui.text.font.FontWeight
+          +import androidx.compose.ui.unit.dp
+          +import androidx.compose.ui.unit.sp
+           import androidx.compose.foundation.layout.BoxWithConstraints
+           import androidx.compose.foundation.layout.PaddingValues
+           import androidx.compose.foundation.layout.fillMaxWidth
+          @@ -126,6 +137,7 @@ private fun HomeCatalogRowSectionContent(
+               ) { item ->
+                   val itemOnClick = remember(onPosterClick, item) { onPosterClick?.let { cb -> { cb(item) } } }
+                   val itemOnLongClick = remember(onPosterLongClick, item) { onPosterLongClick?.let { cb -> { cb(item) } } }
+          +        Box {
+                   HomePosterCard(
+                       item = item,
+                       useLandscapeBackdropMode = posterCardStyle.catalogLandscapeModeEnabled,
+          @@ -137,6 +149,16 @@ private fun HomeCatalogRowSectionContent(
+                       onClick = itemOnClick,
+                       onLongClick = itemOnLongClick,
+                   )
+          +        if (section.key == "marquee:rank") {
+          +            Text(
+          +                text = "#${entries.indexOf(item) + 1}",
+          +                color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Black,
+          +                modifier = Modifier.align(Alignment.TopStart).padding(7.dp)
+          +                    .background(Color(0xFFB51D36), RoundedCornerShape(6.dp))
+          +                    .padding(horizontal = 9.dp, vertical = 4.dp),
+          +            )
+          +        }
+          +        }
+               }
+           }
+           
+          diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeHeroSection.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeHeroSection.kt
+          index c46adaf..f03c48c 100644
+          --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeHeroSection.kt
+          +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeHeroSection.kt
+          @@ -1,5 +1,7 @@
+          +// Marquee desktop fork, modified 2026-12-25. See MARQUEE.md.
+           package com.nuvio.app.features.home.components
+           
+          +import com.nuvio.app.features.home.marqueeLabel
+           import androidx.compose.animation.animateContentSize
+           import com.nuvio.app.controller.ControllerFocusZone
+           import com.nuvio.app.controller.controllerFocusable
+          @@ -1160,6 +1162,34 @@ private fun DesktopHeroContentBlock(
+                           horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s12),
+                           verticalAlignment = Alignment.CenterVertically,
+                       ) {
+          +                val playback = com.nuvio.app.features.home.LocalMarqueePlayback.current
+          +                val target = playback?.target(item)
+          +                val play = playback?.launch
+          +                if (target != null && play != null) {
+          +                    val label = target.marqueeLabel()
+          +                    val buttonShape = RoundedCornerShape(8.dp)
+          +                    Surface(
+          +                        modifier = Modifier.height(48.dp)
+          +                            .nuvioFocusBorder(buttonShape)
+          +                            .controllerFocusable(
+          +                                id = "home_marquee_play",
+          +                                zone = ControllerFocusZone.Content,
+          +                                groupKey = "home_hero",
+          +                                shape = buttonShape,
+          +                                cornerRadius = 8.dp,
+          +                                selectLabel = label,
+          +                                onSelect = { play(target) },
+          +                            )
+          +                            .clickable { play(target) },
+          +                        color = Color(0xFFC1263C),
+          +                        contentColor = Color.White,
+          +                        shape = buttonShape,
+          +                    ) {
+          +                        Box(Modifier.padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
+          +                            Text("▶  $label", fontWeight = FontWeight.Bold, maxLines = 1)
+          +                        }
+          +                    }
+          +                }
+                           Surface(
+                               modifier = Modifier
+                                   .height(48.dp)
+          @@ -1174,8 +1204,8 @@ private fun DesktopHeroContentBlock(
+                                       onSelect = { onItemClick(item) },
+                                   )
+                                   .clickable { onItemClick(item) },
+          -                    color = colorScheme.onBackground,
+          -                    contentColor = colorScheme.background,
+          +                    color = Color.Black.copy(alpha = 0.63f),
+          +                    contentColor = Color.White,
+                               shape = RoundedCornerShape(40.dp),
+                           ) {
+                               Box(
+          diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverPreview.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverPreview.kt
+          index 0e4c940..3e7bb09 100644
+          --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverPreview.kt
+          +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverPreview.kt
+          @@ -1,3 +1,4 @@
+          +// Marquee desktop fork, modified 2026-12-25. GPL-3.0.
+           package com.nuvio.app.features.home.components
+           
+           import com.nuvio.app.controller.rememberIsControllerNavigationActive
+          @@ -10,6 +11,8 @@ import androidx.compose.animation.scaleIn
+           import androidx.compose.animation.scaleOut
+           import androidx.compose.animation.slideInVertically
+           import androidx.compose.animation.slideOutVertically
+          +import com.nuvio.app.features.home.marqueeProgress
+          +import com.nuvio.app.features.home.marqueeLabel
+           import androidx.compose.foundation.background
+           import androidx.compose.foundation.border
+           import androidx.compose.foundation.clickable
+          @@ -416,6 +419,10 @@ private fun HomePosterPreviewCard(
+               val tokens = MaterialTheme.nuvio
+               val shape = RoundedCornerShape(NuvioTokens.Radius.xl)
+               val previewBackground = tokens.colors.background
+          +    val playback = com.nuvio.app.features.home.LocalMarqueePlayback.current
+          +    val target = playback?.target(item)
+          +    val play = playback?.launch
+          +
+               val clickInteractionSource = remember { MutableInteractionSource() }
+               var logoLoadError by remember(item.type, item.id, item.logo) { mutableStateOf(false) }
+               val logoUrl = item.logo?.takeIf { it.isNotBlank() && !logoLoadError }
+          @@ -505,6 +512,13 @@ private fun HomePosterPreviewCard(
+                           )
+                       }
+           
+          +            val progress = target?.marqueeProgress() ?: 0f
+          +            if (progress > 0f) {
+          +                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp)
+          +                    .background(Color.White.copy(alpha = 0.35f))) {
+          +                    Box(Modifier.fillMaxWidth(progress).height(4.dp).background(Color(0xFFF43D54)))
+          +                }
+          +            }
+                       NuvioPosterWatchedOverlay(
+                           isWatched = isWatched,
+                           padding = NuvioTokens.Space.s10,
+          @@ -552,6 +566,17 @@ private fun HomePosterPreviewCard(
+                           )
+                       }
+           
+          +            if (target != null && play != null) {
+          +                Surface(
+          +                    modifier = Modifier.fillMaxWidth().height(40.dp).clickable { play(target) },
+          +                    color = Color(0xFFB51D36), contentColor = Color.White,
+          +                    shape = tokens.shapes.button,
+          +                ) {
+          +                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+          +                        Text("▶  ${target.marqueeLabel()}", style = MaterialTheme.typography.labelLarge)
+          +                    }
+          +                }
+          +            }
+                       if (onClick != null) {
+                           Spacer(modifier = Modifier.height(NuvioTokens.Space.s2))
+                           Row(
+          diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PosterCustomizationSettingsPage.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PosterCustomizationSettingsPage.kt
+          index ffab2b5..523b261 100644
+          --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PosterCustomizationSettingsPage.kt
+          +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PosterCustomizationSettingsPage.kt
+          @@ -1,3 +1,4 @@
+          +// Marquee desktop fork, modified 2026-12-25. See MARQUEE.md.
+           package com.nuvio.app.features.settings
+           
+           import androidx.compose.animation.core.animateDpAsState
+          @@ -151,6 +152,48 @@ internal fun LazyListScope.posterCustomizationSettingsContent(
+               isTablet: Boolean,
+               uiState: PosterCardStyleUiState,
+           ) {
+          +    if (com.nuvio.app.isDesktop) {
+          +        item {
+          +            SettingsSection(title = "Marquee • Home and playback", isTablet = isTablet) {
+          +                SettingsGroup(isTablet = isTablet) {
+          +                    Column(
+          +                        modifier = Modifier.fillMaxWidth().padding(18.dp),
+          +                        verticalArrangement = Arrangement.spacedBy(10.dp),
+          +                    ) {
+          +                    val player = com.nuvio.app.features.player.PlayerSettingsRepository
+          +                    player.ensureLoaded()
+          +                    val playback by player.uiState.collectAsState()
+          +                    PosterToggleRow("Featured trailers", uiState.homeHeroTrailerEnabled,
+          +                        PosterCardStyleRepository::setHomeHeroTrailerEnabled)
+          +                    PosterToggleRow("Trailers on hover", uiState.hoverPreviewTrailerEnabled,
+          +                        PosterCardStyleRepository::setHoverPreviewTrailerEnabled)
+          +                    PosterToggleRow("Skip intro prompts", playback.skipIntroEnabled, player::setSkipIntroEnabled)
+          +                    PosterToggleRow("Auto-play next episode", playback.streamAutoPlayNextEpisodeEnabled,
+          +                        player::setStreamAutoPlayNextEpisodeEnabled)
+          +                    PosterToggleRow(
+          +                        title = "Top 10 by rating",
+          +                        checked = uiState.marqueeRank,
+          +                        onCheckedChange = PosterCardStyleRepository::setMarqueeRank,
+          +                    )
+          +                    PosterToggleRow(
+          +                        title = "More like a recent title",
+          +                        checked = uiState.marqueePicks,
+          +                        onCheckedChange = PosterCardStyleRepository::setMarqueePicks,
+          +                    )
+          +                    PosterToggleRow(
+          +                        title = "Movies under 90 minutes",
+          +                        checked = uiState.marqueeShort,
+          +                        onCheckedChange = PosterCardStyleRepository::setMarqueeShort,
+          +                    )
+          +                    NuvioActionLabel(
+          +                        text = "Apply Marquee • wide cards and trailer previews",
+          +                        onClick = PosterCardStyleRepository::applyMarquee,
+          +                    )
+          +                    }
+          +                }
+          +            }
+          +        }
+          +    }
+               item {
+                   SettingsSection(
+                       title = stringResource(Res.string.settings_poster_card_style),
+          diff --git a/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueePlaybackTest.kt b/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueePlaybackTest.kt
+          new file mode 100644
+          index 0000000..d209286
+          --- /dev/null
+          +++ b/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueePlaybackTest.kt
+          @@ -0,0 +1,38 @@
+          +// Marquee desktop fork, 2026-12-25. GPL-3.0.
+          +package com.nuvio.app.features.home
+          +
+          +import kotlin.test.Test
+          +import kotlin.test.assertEquals
+          +import kotlin.test.assertNull
+          +import kotlin.test.assertSame
+          +
+          +class MarqueePlaybackTest {
+          +    @Test fun newMovieAndUnknownSeries() {
+          +        val player = MarqueePlayback(emptyList(), null)
+          +        val film = MetaPreview("tt1234567", "movie", "Example")
+          +        assertEquals(film.id, player.target(film)?.videoId)
+          +        assertNull(player.target(film.copy(type = "series")))
+          +        assertNull(player.target(film.copy(id = "custom:unknown")))
+          +    }
+          +
+          +    @Test fun preferExistingEpisode() {
+          +        val film = MetaPreview("tt1234567", "movie", "Example")
+          +        val episode = MarqueePlayback(emptyList(), null).target(film)!!.copy(
+          +            parentMetaType = "series", videoId = "tt1234567:1:3", resumePositionMs = 54000L,
+          +        )
+          +        val player = MarqueePlayback(listOf(episode), null)
+          +        assertSame(episode, player.target(film.copy(type = "series")))
+          +        assertEquals(0L, player.target(film)?.resumePositionMs)
+          +    }
+          +
+          +    @Test fun progressAndNextEpisode() {
+          +        val target = MarqueePlayback(emptyList(), null).target(MetaPreview("tt5","movie","Film"))!!
+          +        val episode = target.copy(seasonNumber = 2, episodeNumber = 3, resumePositionMs = 50, durationMs = 100)
+          +        assertEquals(0.5f, episode.marqueeProgress())
+          +        assertEquals("Resume  S2 E3", episode.marqueeLabel())
+          +        assertEquals(0f, episode.copy(isNextUp = true).marqueeProgress())
+          +        assertEquals("Next episode  S2 E3", episode.copy(isNextUp = true).marqueeLabel())
+          +        assertEquals(1f, episode.copy(resumeProgressFraction = 5f).marqueeProgress())
+          +        assertEquals(0f, target.copy(progressFraction = Float.NaN).marqueeProgress())
+          +    }
+          +}
+          diff --git a/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueeRowsTest.kt b/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueeRowsTest.kt
+          new file mode 100644
+          index 0000000..29ff7d5
+          --- /dev/null
+          +++ b/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueeRowsTest.kt
+          @@ -0,0 +1,48 @@
+          +// Marquee desktop fork, 2026-12-25. GPL-3.0.
+          +package com.nuvio.app.features.home
+          +
+          +import kotlin.test.Test
+          +import kotlin.test.assertEquals
+          +import kotlin.test.assertTrue
+          +
+          +class MarqueeRowsTest {
+          +    private fun film(n: Int, rating: String? = null, minutes: String? = null, tags: List<String> = emptyList()) =
+          +        MetaPreview("tt$n", "movie", "Movie $n", imdbRating = rating, runtime = minutes, genres = tags)
+          +
+          +    @Test fun rankIsBoundedAndDeduplicated() {
+          +        val pool = (1..14).map { film(it, (it / 2.0).toString()) }
+          +        val rows = marqueeRows(pool + pool, listOf("movie:tt14"), setOf("movie:tt13"), true, false, false)
+          +        assertEquals((12 downTo 3).map { "tt$it" }, rows.single().titles.map { it.id })
+          +    }
+          +
+          +    @Test fun noInventedScores() {
+          +        val items = listOf("NaN", "11", "0", "unrated", "", "7,1").mapIndexed { n, r -> film(n,r) }
+          +        val row = marqueeRows(items, emptyList(), emptySet(), true, false, false).single()
+          +        assertEquals("Highly rated", row.title)
+          +        assertEquals("tt5", row.titles.single().id)
+          +    }
+          +
+          +    @Test fun shortMoviesRespectBoundaries() {
+          +        val items = listOf("89 min", "1h 30m", "1h 15min", "90", "0", "1h 83m", "1h", null)
+          +            .mapIndexed { n, r -> film(n, minutes = r) }
+          +        val row = marqueeRows(items + film(10, minutes = "40").copy(type = "series"),
+          +            emptyList(), emptySet(), false, false, true).single()
+          +        assertEquals(listOf("tt0","tt2","tt6"), row.titles.map { it.id })
+          +    }
+          +
+          +    @Test fun picksPreferMoreGenreOverlapAndExcludeWatched() {
+          +        val seed = film(1, tags = listOf("Adventure","Drama"))
+          +        val pool = listOf(seed, film(2,"9.2",tags=listOf("drama")), film(3,"7",tags=listOf("Drama"," Adventure ")),
+          +            film(4,"10",tags=listOf("Drama")), film(5,"8",tags=listOf("Action")))
+          +        val rows = marqueeRows(pool, listOf("movie:tt1"), setOf("movie:tt4"), true, true, true)
+          +        assertEquals("More like Movie 1", rows.first().title)
+          +        assertEquals(listOf("tt3","tt2","tt5"), rows.flatMap { it.titles }.map { it.id })
+          +    }
+          +
+          +    @Test fun switchesAndMissingHistory() {
+          +        val pool = listOf(film(1,"7","70"))
+          +        assertTrue(marqueeRows(pool, emptyList(), emptySet(), false, false, false).isEmpty())
+          +        assertTrue(marqueeRows(pool, listOf("movie:missing"), emptySet(), false, true, false).isEmpty())
+          +        assertTrue(marqueeRows(emptyList(), emptyList(), emptySet(), true, true, true).isEmpty())
+          +    }
+          +}
+          diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/Main.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/Main.kt
+          index 1793f59..903d906 100644
+          --- a/composeApp/src/desktopMain/kotlin/com/nuvio/app/Main.kt
+          +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/Main.kt
+          @@ -1,3 +1,4 @@
+          +// Marquee desktop fork, modified 2026-12-25. GPL-3.0.
+           package com.nuvio.app
+           
+           import co.touchlab.kermit.Logger
+          @@ -155,7 +156,7 @@ fun main(args: Array<String>) {
+           
+                   SwingWindow(
+                       onCloseRequest = closeApplication,
+          -            title = if (smokePlayerUrl == null) "Nuvio" else "Nuvio Player Smoke",
+          +            title = if (smokePlayerUrl == null) "Marquee • Nuvio" else "Nuvio Player Smoke",
+                       state = windowState,
+                       icon = remember(appIconState.selected) { windowsIconPreview(appIconState.selected) }
+                           ?: painterResource(appIconState.selected.transparentPreviewResource),
+          diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/core/storage/DesktopStorage.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/core/storage/DesktopStorage.kt
+          index 89bf46c..958ee26 100644
+          --- a/composeApp/src/desktopMain/kotlin/com/nuvio/app/core/storage/DesktopStorage.kt
+          +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/core/storage/DesktopStorage.kt
+          @@ -1,3 +1,4 @@
+          +// Marquee desktop fork, modified 2026-12-25. See MARQUEE.md.
+           package com.nuvio.app.core.storage
+           
+           import co.touchlab.kermit.Logger
+          @@ -53,7 +54,7 @@ internal object DesktopStorage {
+                       osName.contains("mac") -> userHome.resolve("Library/Application Support/Nuvio")
+                       osName.contains("win") -> {
+                           val appData = System.getenv("APPDATA")?.takeIf { it.isNotBlank() }
+          -                (appData?.let(Paths::get) ?: userHome.resolve("AppData/Roaming")).resolve("Nuvio")
+          +                (appData?.let(Paths::get) ?: userHome.resolve("AppData/Roaming")).resolve("NuvioMarquee")
+                       }
+                       else -> {
+                           val xdgConfig = System.getenv("XDG_CONFIG_HOME")?.takeIf { it.isNotBlank() }
+          @@ -69,7 +70,7 @@ internal object DesktopStorage {
+                       osName.contains("mac") -> userHome.resolve("Library/Caches/Nuvio")
+                       osName.contains("win") -> {
+                           val localAppData = System.getenv("LOCALAPPDATA")?.takeIf { it.isNotBlank() }
+          -                (localAppData?.let(Paths::get) ?: userHome.resolve("AppData/Local")).resolve("Nuvio/Cache")
+          +                (localAppData?.let(Paths::get) ?: userHome.resolve("AppData/Local")).resolve("NuvioMarquee/Cache")
+                       }
+                       else -> {
+                           val xdgCache = System.getenv("XDG_CACHE_HOME")?.takeIf { it.isNotBlank() }
+          END_PATCH
+          git apply --check --ignore-space-change marquee.patch
+          git apply --ignore-space-change marquee.patch
+      - name: Retrieve and verify Windows player
+        shell: bash
+        run: |
+          set -eu
+          unset GIT_LFS_SKIP_SMUDGE
+          git lfs pull --include="composeApp/src/desktopMain/native/windows/runtime/**" --exclude=""
+          echo "07c68bb211f23a218ded0a36eb12207dc3aeb44e5318ffca6ce9dcc7c3173906  composeApp/src/desktopMain/native/windows/runtime/libmpv-2.dll" | sha256sum -c -
+          touch local.properties
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Prepare WebView2 SDK
+        shell: pwsh
+        run: |
+          $sdk = '1.0.4078.44'
+          nuget install Microsoft.Web.WebView2 -Version $sdk -OutputDirectory "$env:RUNNER_TEMP/nuget" -NonInteractive
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $root = "$env:RUNNER_TEMP/nuget/Microsoft.Web.WebView2.$sdk"
+          if (!(Test-Path "$root/build/native/x64/WebView2Loader.dll.lib")) { throw 'Missing WebView2 library' }
+          "WEBVIEW2_ROOT=$root" >> $env:GITHUB_ENV
+      - name: Run Marquee tests and build Windows application
+        shell: pwsh
+        run: |
+          & ./gradlew.bat :composeApp:desktopTest --tests "com.nuvio.app.features.home.Marquee*Test" :composeApp:createDistributable "-Pnuvio.webview2.dir=$env:WEBVIEW2_ROOT" "-Pcompose.desktop.packaging.checkJdkVendor=false" "-Dorg.gradle.jvmargs=-Xmx5g -Dfile.encoding=UTF-8" "-Pkotlin.compiler.execution.strategy=in-process" --max-workers=2 --no-daemon --no-configuration-cache --stacktrace --console=plain 2>&1 | Tee-Object -FilePath build-log.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dir = 'composeApp/build/compose/binaries/main/app/Nuvio'
+          if (!(Test-Path "$dir/Nuvio.exe")) { throw 'Missing Windows launcher' }
+          Copy-Item LICENSE "$dir/LICENSE.txt"
+          "Marquee 0.2 - independent test build. Close official Nuvio before opening Nuvio.exe. F11 switches full screen. Configure your sources, then see the Marquee section of poster settings." | Set-Content "$dir/START-HERE.txt"
+      - name: Save Windows application
+        uses: actions/upload-artifact@v7
+        with:
+          name: Marquee-Windows-x64
+          path: composeApp/build/compose/binaries/main/app/Nuvio/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Save diagnostic reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Marquee-diagnostics
+          path: |
+            build-log.txt
+            composeApp/build/reports/tests/desktopTest/
+            build/reports/problems/
+          if-no-files-found: ignore
+          retention-days: 7
