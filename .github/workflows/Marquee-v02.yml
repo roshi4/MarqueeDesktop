@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   portable:
-    if: github.event_name == 'workflow_dispatch' || github.event.before == 'd1d346d8a53328631b030711269e682f646d34c6'
+    if: github.event_name == 'workflow_dispatch' || github.event.before == 'e041f6324db69013b144ce57f8fe8699cc6fb120'
     runs-on: windows-2022
     timeout-minutes: 90
     env:
@@ -18,11 +18,16 @@ jobs:
       GIT_LFS_SKIP_SMUDGE: '1'
     steps:
       - name: Get pinned Nuvio Desktop
-        uses: actions/checkout@v6
-        with:
-          repository: NuvioMedia/NuvioDesktop
-          ref: 1d282e566d35438e20906bf5e71ac8cabef03797
-          persist-credentials: false
+        shell: bash
+        run: |
+          set -eu
+          git init -q
+          git config core.longpaths true
+          git remote add origin https://github.com/NuvioMedia/NuvioDesktop.git
+          revision=1d282e566d35438e20906bf5e71ac8cabef03797
+          git fetch --no-recurse-submodules --depth=1 origin "$revision"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$revision"
       - name: Apply Marquee changes
         shell: bash
         run: |
