@@ -1,0 +1,121 @@
+name: Marquee 0.5 Apple silicon
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/Marquee-Mac.yml']
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 75
+    env:
+      GIT_LFS_SKIP_SMUDGE: '1'
+      NUVIO_SUPABASE_URL: 'https://api.nuvio.tv'
+      NUVIO_SUPABASE_ANON_KEY: 'sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN'
+    steps:
+      - name: Read tested Marquee 0.5 source changes
+        uses: actions/checkout@v6
+        with:
+          ref: 24f97d0bbff37a21d862e59234d05e3186588d5c
+          persist-credentials: false
+          path: recipe
+      - name: Prepare native Mac source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          git init -q source
+          cd source
+          git remote add origin https://github.com/NuvioMedia/NuvioDesktop.git
+          revision=1d282e566d35438e20906bf5e71ac8cabef03797
+          git fetch --no-recurse-submodules --depth=1 origin "$revision"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$revision"
+          python3 - <<'PY'
+          from pathlib import Path
+          import textwrap
+          recipe = Path('../recipe/.github/workflows/Marquee-v02.yml').read_text()
+          body = recipe.split("<<'END_PATCH'\n",1)[1].split("          END_PATCH\n",1)[0]
+          patch = ''.join(line[10:] for line in body.splitlines(keepends=True))
+          assert 'MarqueeHover.kt' in patch and 'DesktopStorage.kt' in patch
+          Path('marquee.patch').write_text(patch)
+          PY
+          git apply --check --ignore-space-change marquee.patch
+          git apply --ignore-space-change marquee.patch
+          python3 - <<'PY'
+          from pathlib import Path
+          app = Path("composeApp/build.gradle.kts")
+          s = app.read_text().replace('packageName = "Nuvio"', 'packageName = "Marquee"')
+          s = s.replace('com.nuvio.media.desktop', 'io.github.roshi4.marquee')
+          s = s.replace('vendor = "Nuvio Media"', 'vendor = "Marquee personal build"')
+          s = s.replace('<string>nuvio</string>', '<string>marquee</string>').replace('<string>stremio</string>', '')
+          assert 'packageName = "Marquee"' in s and 'bundleID = "io.github.roshi4.marquee"' in s
+          app.write_text(s)
+          storage = Path("composeApp/src/desktopMain/kotlin/com/nuvio/app/core/storage/DesktopStorage.kt")
+          t = storage.read_text().replace('Library/Application Support/Nuvio"', 'Library/Application Support/NuvioMarquee"').replace('Library/Caches/Nuvio"', 'Library/Caches/NuvioMarquee"')
+          assert 'Application Support/NuvioMarquee' in t and 'Caches/NuvioMarquee' in t
+          storage.write_text(t)
+          PY
+          touch local.properties
+          chmod +x gradlew
+      - name: Verify Apple silicon player
+        working-directory: source
+        run: |
+          set -eu
+          unset GIT_LFS_SKIP_SMUDGE
+          runtime=composeApp/src/desktopMain/native/macos/runtime/arm64
+          git lfs pull --include="$runtime/**" --exclude=""
+          lipo "$runtime/libmpv.2.dylib" -verify_arch arm64
+          python3 scripts/check-macos-libmpv.py "$runtime"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          architecture: aarch64
+          java-version: '25'
+      - name: Test and package Marquee.app
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew :composeApp:desktopTest --tests 'com.nuvio.app.features.home.Marquee*Test' :composeApp:createDistributable -Pnuvio.macos.arch=arm64 -Pcompose.desktop.packaging.checkJdkVendor=false '-Dorg.gradle.jvmargs=-Xmx6g -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process --max-workers=2 --no-daemon --no-configuration-cache --stacktrace --console=plain 2>&1 | tee ../build-log.txt
+      - name: Check account configuration and bundled player, then create DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          config=source/composeApp/build/generated/runtime-config/kotlin/com/nuvio/app/core/network/SupabaseConfig.kt
+          grep -Fq "const val URL = \"$NUVIO_SUPABASE_URL\"" "$config"
+          grep -Fq "const val ANON_KEY = \"$NUVIO_SUPABASE_ANON_KEY\"" "$config"
+          mkdir stage
+          app=stage/Marquee.app
+          ditto source/composeApp/build/compose/binaries/main/app/Marquee.app "$app"
+          test -x "$app/Contents/MacOS/Marquee"
+          lipo "$app/Contents/MacOS/Marquee" -verify_arch arm64
+          player=$(find "$app" -name libmpv.2.dylib -print | sed -n '1p')
+          test -n "$player"
+          test -f "$(dirname "$player")/libplayer_bridge.dylib"
+          codesign --force --deep --sign - --timestamp=none "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          python3 source/scripts/check-macos-libmpv.py "$(dirname "$player")"
+          cp source/LICENSE stage/LICENSE.txt
+          ln -s /Applications stage/Applications
+          hdiutil create -volname "Marquee 0.5" -srcfolder stage -format UDZO -ov Marquee-0.5-arm64.dmg
+          hdiutil verify Marquee-0.5-arm64.dmg
+          shasum -a 256 Marquee-0.5-arm64.dmg > SHA256.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Marquee-0.5-Apple-Silicon
+          path: |
+            Marquee-0.5-arm64.dmg
+            SHA256.txt
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: Mac-build-diagnostics
+          path: |
+            build-log.txt
+            source/composeApp/build/reports/tests/desktopTest/
+          if-no-files-found: ignore
