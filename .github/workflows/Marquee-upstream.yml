@@ -1,0 +1,337 @@
+name: Marquee upstream updates
+on:
+  schedule:
+    - cron: '17 19 * * *'
+  push:
+    branches: [main]
+    paths: ['.github/workflows/Marquee-upstream.yml', 'marquee/check_upstream.py']
+  workflow_dispatch:
+    inputs:
+      approve_run:
+        description: 'Leave blank to check. To approve publication, enter the tested candidate run ID.'
+        required: false
+        type: string
+        default: ''
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: marquee-upstream
+  cancel-in-progress: false
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      revision: ${{ steps.plan.outputs.revision }}
+      tag: ${{ steps.plan.outputs.tag }}
+      key: ${{ steps.plan.outputs.key }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check published Nuvio desktop release and Marquee compatibility
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVE_RUN: ${{ inputs.approve_run }}
+          GIT_LFS_SKIP_SMUDGE: '1'
+        run: python3 marquee/check_upstream.py
+  portable:
+    needs: inspect
+    if: needs.inspect.outputs.version != '' && inputs.approve_run == ''
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      MARQUEE_VERSION: ${{ needs.inspect.outputs.version }}
+      NUVIO_DESKTOP_VERSION_NAME: ${{ needs.inspect.outputs.version }}
+      REVISION: ${{ needs.inspect.outputs.revision }}
+      # Public client configuration from github.com/NuvioMedia/self-host/blob/main/.env.example
+      NUVIO_SUPABASE_URL: 'https://api.nuvio.tv'
+      NUVIO_SUPABASE_ANON_KEY: 'sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN'
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      GIT_LFS_SKIP_SMUDGE: '1'
+    steps:
+      - name: Read versioned source patch
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          path: recipe
+      - name: Get pinned Nuvio Desktop
+        shell: bash
+        run: |
+          set -eu
+          git init -q
+          git config core.longpaths true
+          git remote add origin https://github.com/NuvioMedia/NuvioDesktop.git
+          revision="$REVISION"
+          git fetch --no-recurse-submodules --depth=1 origin "$revision"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$revision"
+      - name: Apply Marquee changes
+        shell: bash
+        run: |
+          set -eu
+          cp recipe/marquee/v0.7.0.patch marquee.patch
+          git apply --check --ignore-space-change marquee.patch
+          git apply --ignore-space-change marquee.patch
+      - name: Retrieve and verify Windows player
+        shell: bash
+        run: |
+          set -eu
+          unset GIT_LFS_SKIP_SMUDGE
+          git lfs pull --include="composeApp/src/desktopMain/native/windows/runtime/**" --exclude=""
+          echo "07c68bb211f23a218ded0a36eb12207dc3aeb44e5318ffca6ce9dcc7c3173906  composeApp/src/desktopMain/native/windows/runtime/libmpv-2.dll" | sha256sum -c -
+          touch local.properties
+      - uses: actions/setup-java@v5
+        id: java
+        continue-on-error: true
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/setup-java@v5
+        if: steps.java.outcome == 'failure'
+        with:
+          distribution: zulu
+          java-version: '25'
+      - name: Prepare WebView2 SDK
+        shell: pwsh
+        run: |
+          $sdk = '1.0.4078.44'
+          nuget install Microsoft.Web.WebView2 -Version $sdk -OutputDirectory "$env:RUNNER_TEMP/nuget" -NonInteractive
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $root = "$env:RUNNER_TEMP/nuget/Microsoft.Web.WebView2.$sdk"
+          if (!(Test-Path "$root/build/native/x64/WebView2Loader.dll.lib")) { throw 'Missing WebView2 library' }
+          "WEBVIEW2_ROOT=$root" >> $env:GITHUB_ENV
+      - name: Run Marquee tests and build Windows application
+        shell: pwsh
+        run: |
+          & ./gradlew.bat :composeApp:desktopTest --tests "com.nuvio.app.features.home.Marquee*Test" :composeApp:createDistributable "-Pnuvio.webview2.dir=$env:WEBVIEW2_ROOT" "-Pcompose.desktop.packaging.checkJdkVendor=false" "-Dorg.gradle.jvmargs=-Xmx5g -Dfile.encoding=UTF-8" "-Pkotlin.compiler.execution.strategy=in-process" --max-workers=2 --no-daemon --no-configuration-cache --stacktrace --console=plain 2>&1 | Tee-Object -FilePath build-log.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify generated official account configuration
+        shell: pwsh
+        run: |
+          $config = Get-Content -Raw 'composeApp/build/generated/runtime-config/kotlin/com/nuvio/app/core/network/SupabaseConfig.kt'
+          if ($env:NUVIO_SUPABASE_URL -cne 'https://api.nuvio.tv' -or !$config.Contains('const val URL = "' + $env:NUVIO_SUPABASE_URL + '"')) { throw 'Incorrect account server' }
+          if (!$env:NUVIO_SUPABASE_ANON_KEY.StartsWith('sb_publishable_') -or !$config.Contains('const val ANON_KEY = "' + $env:NUVIO_SUPABASE_ANON_KEY + '"')) { throw 'Missing publishable client key' }
+          $dir = 'composeApp/build/compose/binaries/main/app/Nuvio'
+          if (!(Test-Path "$dir/Nuvio.exe")) { throw 'Missing Windows launcher' }
+          Copy-Item LICENSE "$dir/LICENSE.txt"
+          "Marquee $env:MARQUEE_VERSION - independent test build. Close official Nuvio before opening Nuvio.exe. F11 switches full screen. Sign in with your existing Nuvio account and select your usual profile. See the Marquee section of poster settings." | Set-Content "$dir/START-HERE.txt"
+          $env:MARQUEE_VERSION | Set-Content -Encoding ascii "$dir/MARQUEE-VERSION.txt"
+          $archive = "$env:GITHUB_WORKSPACE/Marquee-$env:MARQUEE_VERSION-Windows-x64.zip"
+          Push-Location $dir
+          try {
+            & 7z a -tzip -mx=5 $archive Nuvio.exe app runtime LICENSE.txt START-HERE.txt MARQUEE-VERSION.txt
+            if ($LASTEXITCODE) { throw 'Windows release ZIP failed' }
+            & 7z t $archive
+            if ($LASTEXITCODE) { throw 'Windows release ZIP corrupt' }
+          } finally { Pop-Location }
+      - name: Save Windows release ZIP
+        uses: actions/upload-artifact@v7
+        with:
+          name: marquee-release-windows
+          path: Marquee-${{ env.MARQUEE_VERSION }}-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 7
+      - name: Save diagnostic reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Marquee-diagnostics
+          path: |
+            build-log.txt
+            composeApp/build/reports/tests/desktopTest/
+            build/reports/problems/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  mac:
+    needs: inspect
+    if: needs.inspect.outputs.version != '' && inputs.approve_run == ''
+    runs-on: macos-26
+    timeout-minutes: 75
+    env:
+      MARQUEE_VERSION: ${{ needs.inspect.outputs.version }}
+      NUVIO_DESKTOP_VERSION_NAME: ${{ needs.inspect.outputs.version }}
+      REVISION: ${{ needs.inspect.outputs.revision }}
+      GIT_LFS_SKIP_SMUDGE: '1'
+      NUVIO_SUPABASE_URL: 'https://api.nuvio.tv'
+      NUVIO_SUPABASE_ANON_KEY: 'sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN'
+    steps:
+      - name: Read versioned Marquee source changes
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          path: recipe
+      - name: Prepare native Mac source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          git init -q source
+          cd source
+          git remote add origin https://github.com/NuvioMedia/NuvioDesktop.git
+          revision="$REVISION"
+          git fetch --no-recurse-submodules --depth=1 origin "$revision"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$revision"
+          cp ../recipe/marquee/v0.7.0.patch marquee.patch
+          git apply --check --ignore-space-change marquee.patch
+          git apply --ignore-space-change marquee.patch
+          python3 - <<'PY'
+          from pathlib import Path
+          app = Path("composeApp/build.gradle.kts")
+          s = app.read_text().replace('packageName = "Nuvio"', 'packageName = "Marquee"')
+          s = s.replace('com.nuvio.media.desktop', 'io.github.roshi4.marquee')
+          s = s.replace('vendor = "Nuvio Media"', 'vendor = "Marquee personal build"')
+          s = s.replace('<string>nuvio</string>', '<string>marquee</string>').replace('<string>stremio</string>', '')
+          assert 'packageName = "Marquee"' in s and 'bundleID = "io.github.roshi4.marquee"' in s
+          app.write_text(s)
+          storage = Path("composeApp/src/desktopMain/kotlin/com/nuvio/app/core/storage/DesktopStorage.kt")
+          t = storage.read_text().replace('Library/Application Support/Nuvio"', 'Library/Application Support/NuvioMarquee"').replace('Library/Caches/Nuvio"', 'Library/Caches/NuvioMarquee"')
+          assert 'Application Support/NuvioMarquee' in t and 'Caches/NuvioMarquee' in t
+          storage.write_text(t)
+          PY
+          touch local.properties
+          chmod +x gradlew
+      - name: Verify Apple silicon player
+        working-directory: source
+        run: |
+          set -eu
+          unset GIT_LFS_SKIP_SMUDGE
+          runtime=composeApp/src/desktopMain/native/macos/runtime/arm64
+          git lfs pull --include="$runtime/**" --exclude=""
+          lipo "$runtime/libmpv.2.dylib" -verify_arch arm64
+          python3 scripts/check-macos-libmpv.py "$runtime"
+      - uses: actions/setup-java@v5
+        id: java
+        continue-on-error: true
+        with:
+          distribution: temurin
+          architecture: aarch64
+          java-version: '25'
+      - uses: actions/setup-java@v5
+        if: steps.java.outcome == 'failure'
+        with:
+          distribution: zulu
+          architecture: aarch64
+          java-version: '25'
+      - name: Test and package Marquee.app
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew :composeApp:desktopTest --tests 'com.nuvio.app.features.home.Marquee*Test' :composeApp:createDistributable -Pnuvio.macos.arch=arm64 -Pcompose.desktop.packaging.checkJdkVendor=false '-Dorg.gradle.jvmargs=-Xmx6g -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process --max-workers=2 --no-daemon --no-configuration-cache --stacktrace --console=plain 2>&1 | tee ../build-log.txt
+      - name: Check account configuration and bundled player, then create DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          config=source/composeApp/build/generated/runtime-config/kotlin/com/nuvio/app/core/network/SupabaseConfig.kt
+          grep -Fq "const val URL = \"$NUVIO_SUPABASE_URL\"" "$config"
+          grep -Fq "const val ANON_KEY = \"$NUVIO_SUPABASE_ANON_KEY\"" "$config"
+          mkdir stage
+          app=stage/Marquee.app
+          ditto source/composeApp/build/compose/binaries/main/app/Marquee.app "$app"
+          test -x "$app/Contents/MacOS/Marquee"
+          lipo "$app/Contents/MacOS/Marquee" -verify_arch arm64
+          player=$(find "$app" -name libmpv.2.dylib -print | sed -n '1p')
+          test -n "$player"
+          test -f "$(dirname "$player")/libplayer_bridge.dylib"
+          mkdir -p "$app/Contents/Resources"
+          printf '%s\n' "$MARQUEE_VERSION" > "$app/Contents/Resources/MARQUEE-VERSION.txt"
+          codesign --force --deep --sign - --timestamp=none "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          python3 source/scripts/check-macos-libmpv.py "$(dirname "$player")"
+          cp source/LICENSE stage/LICENSE.txt
+          ln -s /Applications stage/Applications
+          hdiutil create -volname "Marquee $MARQUEE_VERSION" -srcfolder stage -format UDZO -ov "Marquee-$MARQUEE_VERSION-arm64.dmg"
+          hdiutil verify "Marquee-$MARQUEE_VERSION-arm64.dmg"
+          shasum -a 256 "Marquee-$MARQUEE_VERSION-arm64.dmg" > SHA256.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Marquee-${{ env.MARQUEE_VERSION }}-Apple-Silicon
+          path: |
+            Marquee-${{ env.MARQUEE_VERSION }}-arm64.dmg
+            SHA256.txt
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: Mac-build-diagnostics
+          path: |
+            build-log.txt
+            source/composeApp/build/reports/tests/desktopTest/
+          if-no-files-found: ignore
+
+  review:
+    needs: [inspect, portable, mac]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Record candidate for review
+        env:
+          VERSION: ${{ needs.inspect.outputs.version }}
+          REVISION: ${{ needs.inspect.outputs.revision }}
+          TAG: ${{ needs.inspect.outputs.tag }}
+        run: |
+          echo "Marquee $VERSION with Nuvio $TAG ($REVISION)" > candidate.txt
+          echo "Tests and packaging passed. Review the Windows ZIP and Mac DMG from this run." >> candidate.txt
+          echo "To publish, open Actions → Marquee upstream updates → Run workflow on main and enter $GITHUB_RUN_ID in approve_run." >> candidate.txt
+          cat candidate.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ needs.inspect.outputs.key }}
+          path: candidate.txt
+          retention-days: 7
+  publish:
+    needs: inspect
+    if: github.event_name == 'workflow_dispatch' && inputs.approve_run != '' && needs.inspect.outputs.version != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      VERSION: ${{ needs.inspect.outputs.version }}
+      REVISION: ${{ needs.inspect.outputs.revision }}
+      TAG: ${{ needs.inspect.outputs.tag }}
+      APPROVED: ${{ inputs.approve_run }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.approve_run }}
+          name: marquee-release-windows
+          path: windows
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.approve_run }}
+          name: Marquee-${{ needs.inspect.outputs.version }}-Apple-Silicon
+          path: mac
+      - name: Verify approved packages and publish together
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          win="Marquee-$VERSION-Windows-x64.zip"
+          mac="Marquee-$VERSION-arm64.dmg"
+          test -f "windows/$win" && test -f "mac/$mac" || exit 1
+          cp "windows/$win" "mac/$mac" .
+          unzip -tq "$win"
+          test "$(unzip -p "$win" MARQUEE-VERSION.txt | tr -d '\r\n')" = "$VERSION"
+          test "$(sha256sum "$mac" | cut -d' ' -f1)" = "$(cut -d' ' -f1 mac/SHA256.txt)"
+          sha256sum "$win" "$mac" > SHA256SUMS.txt
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          printf 'Based on Nuvio Desktop %s\nNuvio commit: %s\nApproved candidate: https://github.com/%s/actions/runs/%s\nSource patch: marquee/v0.7.0.patch (GPL-3.0). Apple silicon build is ad-hoc signed.\n' "$TAG" "$REVISION" "$GITHUB_REPOSITORY" "$APPROVED" > notes.txt
+          gh release create "v$VERSION" "$win" "$mac" SHA256SUMS.txt --draft --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Marquee $VERSION" --notes-file notes.txt
+          for asset in "$win" "$mac"; do
+            expected="sha256:$(sha256sum "$asset" | cut -d' ' -f1)"
+            actual=$(gh api "repos/$GITHUB_REPOSITORY/releases/$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"v$VERSION\" and .draft) | .id")" --jq ".assets[] | select(.name == \"$asset\") | .digest")
+            test "$actual" = "$expected"
+          done
+          gh release edit "v$VERSION" --draft=false --repo "$GITHUB_REPOSITORY"
