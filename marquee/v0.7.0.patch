@@ -3257,7 +3257,7 @@ index abb3471..d65267f 100644
              Thread.sleep(500)
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/MarqueeInstaller.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/MarqueeInstaller.kt
 new file mode 100644
-index 0000000..3b420a7
+index 0000000..3cacb13
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/MarqueeInstaller.kt
 @@ -0,0 +1,180 @@
@@ -3336,7 +3336,7 @@ index 0000000..3b420a7
 +    private val prepared = ConcurrentHashMap<String, Prepared>()
 +
 +    private fun currentRoot(target: MarqueeTarget): Path {
-+        val executable = System.getProperty(jpackageAppPathProperty)
++        val executable = System.getProperty("jpackage.app-path")
 +            ?: ProcessHandle.current().info().command().orElseThrow()
 +        val launcher = Path.of(executable).toRealPath()
 +        return when (target) {
