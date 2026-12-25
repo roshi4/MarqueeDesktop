@@ -18,7 +18,7 @@ jobs:
       - name: Read pinned Marquee 0.6 source changes
         uses: actions/checkout@v6
         with:
-          ref: 42aec76f4f77ec98e4ac99a27f9856eaa9e6301b
+          ref: b59c6c37d8fa44612b12f1c9a8c945999fad68a5
           persist-credentials: false
           path: recipe
       - name: Prepare native Mac source
@@ -70,8 +70,16 @@ jobs:
           lipo "$runtime/libmpv.2.dylib" -verify_arch arm64
           python3 scripts/check-macos-libmpv.py "$runtime"
       - uses: actions/setup-java@v5
+        id: java
+        continue-on-error: true
         with:
           distribution: temurin
+          architecture: aarch64
+          java-version: '25'
+      - uses: actions/setup-java@v5
+        if: steps.java.outcome == 'failure'
+        with:
+          distribution: zulu
           architecture: aarch64
           java-version: '25'
       - name: Test and package Marquee.app
