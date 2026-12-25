@@ -76,7 +76,7 @@ jobs:
         shell: bash
         run: |
           set -eu
-          cp recipe/marquee/v0.7.0.patch marquee.patch
+          cp recipe/marquee/v0.8.0.patch marquee.patch
           git apply --check --ignore-space-change marquee.patch
           git apply --ignore-space-change marquee.patch
       - name: Retrieve and verify Windows player
@@ -180,7 +180,7 @@ jobs:
           git fetch --no-recurse-submodules --depth=1 origin "$revision"
           git checkout --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$revision"
-          cp ../recipe/marquee/v0.7.0.patch marquee.patch
+          cp ../recipe/marquee/v0.8.0.patch marquee.patch
           git apply --check --ignore-space-change marquee.patch
           git apply --ignore-space-change marquee.patch
           python3 - <<'PY'
@@ -327,7 +327,7 @@ jobs:
           test "$(sha256sum "$mac" | cut -d' ' -f1)" = "$(cut -d' ' -f1 mac/SHA256.txt)"
           sha256sum "$win" "$mac" > SHA256SUMS.txt
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
-          printf 'Based on Nuvio Desktop %s\nNuvio commit: %s\nApproved candidate: https://github.com/%s/actions/runs/%s\nSource patch: marquee/v0.7.0.patch (GPL-3.0). Apple silicon build is ad-hoc signed.\n' "$TAG" "$REVISION" "$GITHUB_REPOSITORY" "$APPROVED" > notes.txt
+          printf 'Based on Nuvio Desktop %s\nNuvio commit: %s\nApproved candidate: https://github.com/%s/actions/runs/%s\nSource patch: marquee/v0.8.0.patch (GPL-3.0). Apple silicon build is ad-hoc signed.\n' "$TAG" "$REVISION" "$GITHUB_REPOSITORY" "$APPROVED" > notes.txt
           gh release create "v$VERSION" "$win" "$mac" SHA256SUMS.txt --draft --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Marquee $VERSION" --notes-file notes.txt
           for asset in "$win" "$mac"; do
             expected="sha256:$(sha256sum "$asset" | cut -d' ' -f1)"
