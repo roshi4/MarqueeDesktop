@@ -1,4 +1,4 @@
-name: Marquee 0.5 Apple silicon
+name: Marquee 0.6 Apple silicon
 on:
   workflow_dispatch:
   push:
@@ -15,10 +15,10 @@ jobs:
       NUVIO_SUPABASE_URL: 'https://api.nuvio.tv'
       NUVIO_SUPABASE_ANON_KEY: 'sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN'
     steps:
-      - name: Read tested Marquee 0.5 source changes
+      - name: Read pinned Marquee 0.6 source changes
         uses: actions/checkout@v6
         with:
-          ref: 24f97d0bbff37a21d862e59234d05e3186588d5c
+          ref: 42aec76f4f77ec98e4ac99a27f9856eaa9e6301b
           persist-credentials: false
           path: recipe
       - name: Prepare native Mac source
@@ -100,14 +100,14 @@ jobs:
           python3 source/scripts/check-macos-libmpv.py "$(dirname "$player")"
           cp source/LICENSE stage/LICENSE.txt
           ln -s /Applications stage/Applications
-          hdiutil create -volname "Marquee 0.5" -srcfolder stage -format UDZO -ov Marquee-0.5-arm64.dmg
-          hdiutil verify Marquee-0.5-arm64.dmg
-          shasum -a 256 Marquee-0.5-arm64.dmg > SHA256.txt
+          hdiutil create -volname "Marquee 0.6" -srcfolder stage -format UDZO -ov Marquee-0.6-arm64.dmg
+          hdiutil verify Marquee-0.6-arm64.dmg
+          shasum -a 256 Marquee-0.6-arm64.dmg > SHA256.txt
       - uses: actions/upload-artifact@v7
         with:
-          name: Marquee-0.5-Apple-Silicon
+          name: Marquee-0.6-Apple-Silicon
           path: |
-            Marquee-0.5-arm64.dmg
+            Marquee-0.6-arm64.dmg
             SHA256.txt
           if-no-files-found: error
           retention-days: 14
