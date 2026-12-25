@@ -1,4 +1,4 @@
-name: Marquee 0.6.4 Windows
+name: Marquee 0.6.5 Windows
 on:
   workflow_dispatch:
   push:
@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   portable:
-    if: github.event_name == 'workflow_dispatch' || github.event.before == '02db224b3bb8230e48e1abb80f8a1a4264450213'
+    if: github.event_name == 'workflow_dispatch' || github.event.before == 'bbff6671da9cd02e96dec922d3bd4506bfe82ff8'
     runs-on: windows-2022
     timeout-minutes: 90
     env:
@@ -776,10 +776,10 @@ jobs:
           +internal val LocalMarqueePlayback = androidx.compose.runtime.compositionLocalOf<MarqueePlayback?> { null }
           diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeAlternates.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeAlternates.kt
           new file mode 100644
-          index 0000000..8dcf432
+          index 0000000..ecbee53
           --- /dev/null
           +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeAlternates.kt
-          @@ -0,0 +1,87 @@
+          @@ -0,0 +1,94 @@
           +// Marquee desktop 0.6. GPL-3.0.
           +package com.nuvio.app.features.home
           +
@@ -804,11 +804,18 @@ jobs:
           +        it.type.lowercase() in listOf("trailer", "teaser", "clip", "featurette", "preview") &&
           +            (it.url == null || it.isMarqueeDirect())
           +    }
+          +    val eligible = if (mode == "Direct only") playable.filter { it.isMarqueeDirect() } else playable
+          +    val trailers = eligible.filter { it.type.equals("Trailer", ignoreCase = true) }
           +    if (mode != "Auto") {
-          +        selectHeroTrailer(playable.filter { it.isMarqueeDirect() })?.let { return it }
-          +        if (!expanded || mode == "Direct only") return null
+          +        selectHeroTrailer(trailers.filter { it.isMarqueeDirect() })?.let { return it }
+          +        if (!expanded) return null
           +    }
-          +    return selectHeroTrailer(playable)
+          +    selectHeroTrailer(trailers)?.let { return it }
+          +    if (!expanded) return null
+          +    if (mode != "Auto") {
+          +        selectHeroTrailer(eligible.filter { it.isMarqueeDirect() })?.let { return it }
+          +    }
+          +    return selectHeroTrailer(eligible)
           +}
           +
           +// Called from Compose on the main thread. Retain only a bounded set of retry plans.
@@ -1208,13 +1215,21 @@ jobs:
           +}
           diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeSequence.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeSequence.kt
           new file mode 100644
-          index 0000000..a461bc9
+          index 0000000..6c565dc
           --- /dev/null
           +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeSequence.kt
-          @@ -0,0 +1,27 @@
+          @@ -0,0 +1,35 @@
           +package com.nuvio.app.features.home
           +
-          +internal const val MarqueeClipDurationMs = 25_000L
+          +// No deadline while loading, buffering, playing, or interacting with a hovered title.
+          +internal enum class BannerPhase { Artwork, Loading, Playing, Finished }
+          +
+          +internal fun BannerPhase.advanceDelay(hovered: Boolean): Long? = when {
+          +    hovered -> null
+          +    this == BannerPhase.Artwork -> 8_000L
+          +    this == BannerPhase.Finished -> 1_000L
+          +    else -> null
+          +}
           +
           +internal class MarqueeSequence<T>(first: T) {
           +    private val values = mutableListOf(first)
@@ -1356,19 +1371,38 @@ jobs:
                    }
                }
           diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeHeroSection.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeHeroSection.kt
-          index c46adaf..09989a6 100644
+          index c46adaf..5864c12 100644
           --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeHeroSection.kt
           +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeHeroSection.kt
-          @@ -1,5 +1,8 @@
+          @@ -1,5 +1,10 @@
           +// Marquee desktop fork, modified 2026-12-25. See MARQUEE.md.
            package com.nuvio.app.features.home.components
            
+          +import com.nuvio.app.features.home.BannerPhase
+          +import com.nuvio.app.features.home.advanceDelay
           +import com.nuvio.app.features.home.hasMarqueeArt
           +import com.nuvio.app.features.home.marqueeLabel
            import androidx.compose.animation.animateContentSize
            import com.nuvio.app.controller.ControllerFocusZone
            import com.nuvio.app.controller.controllerFocusable
-          @@ -177,12 +180,15 @@ internal fun HomeHeroSection(
+          @@ -117,7 +122,6 @@ private const val HERO_CONTENT_PARALLAX = 0.18f
+           private const val HERO_SCROLL_PARALLAX = 0.3f
+           private const val HERO_SWIPE_THRESHOLD_FRACTION = 0.16f
+           private const val HERO_SWIPE_VELOCITY_THRESHOLD = 300f
+          -private const val HERO_AUTO_SCROLL_INTERVAL_MS = 8_000L
+           private const val HERO_TRAILER_START_DELAY_MS = 800L
+           private const val HERO_TRAILER_VISIBLE_SCROLL_FRACTION = 0.35f
+           private const val MOBILE_HERO_VIEWPORT_RATIO = 0.82f
+          @@ -163,7 +167,7 @@ internal fun HomeHeroSection(
+               val pagerState = backdrop?.pagerState ?: rememberHomeHeroPagerState(items.size)
+               val coroutineScope = rememberCoroutineScope()
+               var pagerDragActive by remember { mutableStateOf(false) }
+          -    var heroTrailerActive by remember { mutableStateOf(false) }
+          +    var bannerPhase by remember { mutableStateOf(BannerPhase.Artwork) }
+               val autoScrollPage = pagerState.settledPage
+           
+               LaunchedEffect(pagerState) {
+          @@ -177,12 +181,13 @@ internal fun HomeHeroSection(
                    }
                }
            
@@ -1376,20 +1410,18 @@ jobs:
           -        // The banner stays on its title while that title's trailer is loading or playing.
           -        if (!active || items.size <= 1 || heroTrailerActive) return@ScreenActivityEffect
           -        delay(HERO_AUTO_SCROLL_INTERVAL_MS)
-          +    val holdCarousel = LocalMarqueeHover.current?.active != null
-          +    val cycleBanners = isDesktop && rememberPosterCardStyleUiState().homeHeroTrailerEnabled
-          +    ScreenActivityEffect(autoScrollPage, items.size, holdCarousel, cycleBanners, if (cycleBanners) false else heroTrailerActive) { active ->
-          +        // A card hover suspends rotation until the pointer leaves.
-          +        if (!active || items.size <= 1 || holdCarousel) return@ScreenActivityEffect
-          +        if (!cycleBanners && heroTrailerActive) return@ScreenActivityEffect
-          +        delay(if (cycleBanners) com.nuvio.app.features.home.MarqueeClipDurationMs else HERO_AUTO_SCROLL_INTERVAL_MS)
+          +    val hovered = LocalMarqueeHover.current?.active != null
+          +    ScreenActivityEffect(autoScrollPage, items.size, hovered, bannerPhase) { active ->
+          +        if (!active || items.size <= 1) return@ScreenActivityEffect
+          +        val waitMs = bannerPhase.advanceDelay(hovered) ?: return@ScreenActivityEffect
+          +        delay(waitMs)
                    while (
           -            pagerState.isScrollInProgress ||
           +            MarqueeInput.pressed || pagerState.isScrollInProgress ||
                        listState?.isScrollInProgress == true ||
                        (listState != null && listState.firstVisibleItemIndex > 0)
                    ) {
-          @@ -196,6 +202,7 @@ internal fun HomeHeroSection(
+          @@ -196,6 +201,7 @@ internal fun HomeHeroSection(
                BoxWithConstraints(
                    modifier = modifier
                        .fillMaxWidth()
@@ -1397,35 +1429,83 @@ jobs:
                        .homeHeroPagerGesture(
                            pagerState = pagerState,
                            itemCount = items.size,
-          @@ -377,20 +384,20 @@ private fun HomeHeroTrailerLayer(
+          @@ -252,7 +258,7 @@ internal fun HomeHeroSection(
+                               showMdbListRatings = showMdbListRatings,
+                               ratingOrder = ratingOrder,
+                               onItemClick = onItemClick,
+          -                    onTrailerActiveChange = { heroTrailerActive = it },
+          +                    onTrailerPhaseChange = { bannerPhase = it },
+                           )
+                       } else {
+                           DefaultHomeHeroFrame(
+          @@ -376,21 +382,21 @@ private fun HomeHeroTrailerLayer(
+               listState: LazyListState?,
                heroHeightPx: Float,
                muted: Boolean,
-               onActiveChange: (Boolean) -> Unit,
+          -    onActiveChange: (Boolean) -> Unit,
           -    onPlayingChange: (Boolean) -> Unit,
+          +    onPhaseChange: (BannerPhase) -> Unit,
           +    onPlayingChange: (MarqueeClips?) -> Unit,
            ) {
                val enabled = AppFeaturePolicy.trailerPlaybackMode == TrailerPlaybackMode.IN_APP &&
                    rememberPosterCardStyleUiState().homeHeroTrailerEnabled
                DisposableEffect(Unit) {
                    onDispose {
-                       onActiveChange(false)
+          -            onActiveChange(false)
           -            onPlayingChange(false)
+          +            onPhaseChange(BannerPhase.Artwork)
           +            onPlayingChange(null)
                    }
                }
                if (!enabled) {
                    LaunchedEffect(Unit) {
-                       onActiveChange(false)
+          -            onActiveChange(false)
           -            onPlayingChange(false)
+          +            onPhaseChange(BannerPhase.Artwork)
           +            onPlayingChange(null)
                    }
                    return
                }
-          @@ -431,11 +438,12 @@ private fun HomeHeroTrailerLayer(
-               val active = canPlay && !finished && (resolving || source != null)
-               val playing = canPlay && !finished && source != null
-               LaunchedEffect(active) { onActiveChange(active) }
+          @@ -407,37 +413,36 @@ private fun HomeHeroTrailerLayer(
+               }
+               val canPlay = screenActive && bannerAtRest
+               var source by remember(item.type, item.id) { mutableStateOf(HomeHeroTrailerSources.cached(item)) }
+          -    var resolving by remember(item.type, item.id) { mutableStateOf(false) }
+               var finished by remember(item.type, item.id) { mutableStateOf(false) }
+           
+               LaunchedEffect(item.type, item.id, canPlay) {
+                   if (!canPlay || finished) return@LaunchedEffect
+                   if (source == null) {
+                       delay(HERO_TRAILER_START_DELAY_MS)
+          -            resolving = true
+          -            try {
+          -                val resolved = HomeHeroTrailerSources.resolve(item)
+          -                source = resolved
+          -                if (resolved == null) finished = true
+          -            } finally {
+          -                resolving = false
+          -            }
+          +            source = HomeHeroTrailerSources.resolve(item)
+          +            if (source == null) finished = true
+                   }
+                   if (nextItem.id != item.id || nextItem.type != item.type) {
+                       HomeHeroTrailerSources.resolve(nextItem)
+                   }
+               }
+           
+          -    val active = canPlay && !finished && (resolving || source != null)
+          -    val playing = canPlay && !finished && source != null
+          -    LaunchedEffect(active) { onActiveChange(active) }
           -    LaunchedEffect(playing) { onPlayingChange(playing) }
+          +    val phase = when {
+          +        !canPlay -> BannerPhase.Artwork
+          +        finished && source != null -> BannerPhase.Finished
+          +        finished -> BannerPhase.Artwork
+          +        source == null -> BannerPhase.Loading
+          +        else -> BannerPhase.Playing
+          +    }
+          +    val playing = phase == BannerPhase.Playing
+          +    LaunchedEffect(phase) { onPhaseChange(phase) }
           +    val clips = remember(item.id, item.type, source) { source?.let { MarqueeClips(it) } }
           +    LaunchedEffect(playing, clips) { onPlayingChange(clips.takeIf { playing }) }
            
@@ -1434,9 +1514,11 @@ jobs:
           -            playbackSource = source,
           +            playbackSource = clips?.current,
                        soundEnabled = !muted,
-                       startPositionSeconds = 0,
+          -            startPositionSeconds = 0,
                        modifier = Modifier.fillMaxSize(),
-          @@ -445,10 +453,12 @@ private fun HomeHeroTrailerLayer(
+                       onFinished = { finished = true },
+                   )
+          @@ -445,10 +450,12 @@ private fun HomeHeroTrailerLayer(
            }
            
            /** Trailer lookups for banner titles, kept for a while so a title that comes round again starts at once. */
@@ -1451,7 +1533,7 @@ jobs:
                fun cached(item: MetaPreview): TrailerPlaybackSource? {
                    val (storedAt, source) = entries[key(item)] ?: return null
                    if (storedAt.elapsedNow().inWholeMilliseconds > MAX_AGE_MS) {
-          @@ -459,17 +469,30 @@ private object HomeHeroTrailerSources {
+          @@ -459,17 +466,30 @@ private object HomeHeroTrailerSources {
                }
            
                suspend fun resolve(item: MetaPreview): TrailerPlaybackSource? {
@@ -1486,7 +1568,7 @@ jobs:
                muted: Boolean,
                onToggle: () -> Unit,
                modifier: Modifier = Modifier,
-          @@ -492,7 +515,7 @@ private fun HomeHeroTrailerMuteButton(
+          @@ -492,7 +512,7 @@ private fun HomeHeroTrailerMuteButton(
                            } else {
                                Icons.AutoMirrored.Rounded.VolumeUp
                            },
@@ -1495,20 +1577,26 @@ jobs:
                            modifier = Modifier.size(24.dp),
                        )
                    }
-          @@ -747,8 +770,11 @@ private fun DesktopHomeHeroFrame(
+          @@ -741,14 +761,16 @@ private fun DesktopHomeHeroFrame(
+               showMdbListRatings: Boolean,
+               ratingOrder: List<String>,
+               onItemClick: ((MetaPreview) -> Unit)?,
+          -    onTrailerActiveChange: (Boolean) -> Unit,
+          +    onTrailerPhaseChange: (BannerPhase) -> Unit,
+           ) {
+               val colorScheme = MaterialTheme.colorScheme
                val space = NuvioTokens.Space
                val backgroundColor = { backdrop?.color?.value ?: colorScheme.background }
                val cinematic = backdrop?.cinematic == true
           +    val activeHover = LocalMarqueeHover.current?.active
           +    val bannerHover = activeHover?.takeIf { it.inBanner }
-          +    val previewStart = rememberPosterCardStyleUiState().hoverPreviewTrailerStartSeconds
                var heroTrailerMuted by rememberSaveable { mutableStateOf(true) }
           -    var heroTrailerPlaying by remember { mutableStateOf(false) }
           +    var heroTrailerPlaying by remember { mutableStateOf<MarqueeClips?>(null) }
                val bottomFade = Modifier.heroGradient(backgroundColor) { color ->
                    Brush.verticalGradient(
                        colors = listOf(
-          @@ -796,7 +822,33 @@ private fun DesktopHomeHeroFrame(
+          @@ -796,13 +818,37 @@ private fun DesktopHomeHeroFrame(
                            backdrop = backdrop,
                        )
            
@@ -1531,8 +1619,6 @@ jobs:
           +                        HomePosterHoverTrailer(
           +                            playbackSource = bannerHover.source,
           +                            soundEnabled = bannerHover.soundOn,
-          +                            startPositionSeconds = previewStart,
-          +                            previewLimitMs = com.nuvio.app.features.home.MarqueeClipDurationMs,
           +                            cycle = bannerHover.clips,
           +                            modifier = Modifier.fillMaxSize(),
           +                        )
@@ -1543,7 +1629,14 @@ jobs:
                            items = items,
                            pagerState = pagerState,
                            listState = listState,
-          @@ -844,7 +896,16 @@ private fun DesktopHomeHeroFrame(
+                           heroHeightPx = heroHeightPx,
+                           muted = heroTrailerMuted,
+          -                onActiveChange = onTrailerActiveChange,
+          +                onPhaseChange = onTrailerPhaseChange,
+                           onPlayingChange = { heroTrailerPlaying = it },
+                       )
+                   }
+          @@ -844,7 +890,16 @@ private fun DesktopHomeHeroFrame(
                                .widthIn(max = layout.contentMaxWidth),
                            contentAlignment = Alignment.BottomStart,
                        ) {
@@ -1561,7 +1654,7 @@ jobs:
                                items = items,
                                pagerState = pagerState,
                                layout = layout,
-          @@ -857,10 +918,11 @@ private fun DesktopHomeHeroFrame(
+          @@ -857,10 +912,11 @@ private fun DesktopHomeHeroFrame(
                            )
                        }
            
@@ -1576,7 +1669,7 @@ jobs:
                                modifier = Modifier
                                    .align(Alignment.TopEnd)
                                    .statusBarsPadding()
-          @@ -1160,6 +1222,34 @@ private fun DesktopHeroContentBlock(
+          @@ -1160,6 +1216,34 @@ private fun DesktopHeroContentBlock(
                            horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s12),
                            verticalAlignment = Alignment.CenterVertically,
                        ) {
@@ -1611,7 +1704,7 @@ jobs:
                            Surface(
                                modifier = Modifier
                                    .height(48.dp)
-          @@ -1174,8 +1264,8 @@ private fun DesktopHeroContentBlock(
+          @@ -1174,8 +1258,8 @@ private fun DesktopHeroContentBlock(
                                        onSelect = { onItemClick(item) },
                                    )
                                    .clickable { onItemClick(item) },
@@ -1622,7 +1715,7 @@ jobs:
                                shape = RoundedCornerShape(40.dp),
                            ) {
                                Box(
-          @@ -1365,7 +1455,7 @@ private fun heroBackgroundScrollTranslationY(scrollOffsetPx: Float): Float {
+          @@ -1365,7 +1449,7 @@ private fun heroBackgroundScrollTranslationY(scrollOffsetPx: Float): Float {
                return scrollOffsetPx * HERO_SCROLL_PARALLAX
            }
            
@@ -1631,7 +1724,7 @@ jobs:
                pagerState: PagerState,
                itemCount: Int,
                coroutineScope: CoroutineScope,
-          @@ -1376,6 +1466,9 @@ private fun Modifier.homeHeroPagerGesture(
+          @@ -1376,6 +1460,9 @@ private fun Modifier.homeHeroPagerGesture(
                return pointerInput(pagerState, itemCount) {
                    awaitEachGesture {
                        val down = awaitFirstDown(pass = PointerEventPass.Initial)
@@ -1674,7 +1767,7 @@ jobs:
                        isInLibrary = isInLibrary ?: LocalLibraryMembershipLookup.current.contains(item.id, item.type),
                        onClick = onClick,
           diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverPreview.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverPreview.kt
-          index 0e4c940..e76eb69 100644
+          index 0e4c940..9010f88 100644
           --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverPreview.kt
           +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverPreview.kt
           @@ -1,3 +1,4 @@
@@ -1750,7 +1843,15 @@ jobs:
                            anchorHovered = anchorHovered,
                            popupMounted = popupMounted,
                            onPopupMountedChange = { popupMounted = it },
-          @@ -188,6 +206,7 @@ internal fun HomePosterHoverPreview(
+          @@ -168,7 +186,6 @@ internal fun HomePosterHoverPreview(
+                           openDelayMillis = posterCardStyle.hoverPreviewOpenDelayMillis,
+                           trailerPlaybackEnabled = trailerPlaybackEnabled,
+                           trailerSoundEnabled = posterCardStyle.hoverPreviewTrailerSoundEnabled,
+          -                trailerStartSeconds = posterCardStyle.hoverPreviewTrailerStartSeconds,
+                           onClick = onClick,
+                           onLongClick = onLongClick,
+                       )
+          @@ -188,6 +205,7 @@ internal fun HomePosterHoverPreview(
            private fun HomePosterHoverPreviewActiveHost(
                item: MetaPreview,
                isWatched: Boolean,
@@ -1758,7 +1859,12 @@ jobs:
                anchorHovered: Boolean,
                popupMounted: Boolean,
                onPopupMountedChange: (Boolean) -> Unit,
-          @@ -202,13 +221,16 @@ private fun HomePosterHoverPreviewActiveHost(
+          @@ -197,18 +215,20 @@ private fun HomePosterHoverPreviewActiveHost(
+               openDelayMillis: Int,
+               trailerPlaybackEnabled: Boolean,
+               trailerSoundEnabled: Boolean,
+          -    trailerStartSeconds: Int,
+               onClick: (() -> Unit)?,
                onLongClick: (() -> Unit)?,
            ) {
                val previewInteractionSource = remember { MutableInteractionSource() }
@@ -1780,7 +1886,7 @@ jobs:
                var previewIsSaved by remember(item.type, item.id) { mutableStateOf(false) }
                val actionScope = rememberCoroutineScope()
                val libraryItem = remember(item) { item.toLibraryItem(savedAtEpochMs = 0L) }
-          @@ -248,35 +270,36 @@ private fun HomePosterHoverPreviewActiveHost(
+          @@ -248,35 +268,36 @@ private fun HomePosterHoverPreviewActiveHost(
                    }
                }
            
@@ -1842,7 +1948,7 @@ jobs:
                    }
                }
            
-          @@ -337,7 +360,19 @@ private fun HomePosterHoverPreviewActiveHost(
+          @@ -337,7 +358,19 @@ private fun HomePosterHoverPreviewActiveHost(
                    }
                }
            
@@ -1863,18 +1969,18 @@ jobs:
                    Popup(
                        popupPositionProvider = positionProvider,
                        properties = PopupProperties(focusable = false),
-          @@ -376,13 +411,16 @@ private fun HomePosterHoverPreviewActiveHost(
+          @@ -376,13 +409,15 @@ private fun HomePosterHoverPreviewActiveHost(
                                item = item,
                                isWatched = isWatched,
                                isSaved = previewIsSaved,
           -                    trailerEnabled = trailerPlaybackEnabled,
           -                    trailerSoundEnabled = trailerSoundEnabled,
+          -                    trailerStartSeconds = trailerStartSeconds,
+          -                    trailerPlaybackSource = trailerPlaybackSource,
           +                    resumeLabel = resumeLabel,
           +                    hoverSession = session,
           +                    trailerEnabled = owns && !placement.banner,
           +                    trailerSoundEnabled = session.soundOn,
-                               trailerStartSeconds = trailerStartSeconds,
-          -                    trailerPlaybackSource = trailerPlaybackSource,
           +                    trailerPlaybackSource = session.source,
                                modifier = Modifier
                                    .platformTouchScroll()
@@ -1883,7 +1989,7 @@ jobs:
                                    .onPointerEvent(PointerEventType.Scroll) {
                                        onPreviewDismissedByScrollChange(true)
                                        previewVisible = false
-          @@ -400,6 +438,8 @@ private fun HomePosterHoverPreviewActiveHost(
+          @@ -400,12 +435,13 @@ private fun HomePosterHoverPreviewActiveHost(
            
            @Composable
            private fun HomePosterPreviewCard(
@@ -1892,7 +1998,13 @@ jobs:
                item: MetaPreview,
                isWatched: Boolean,
                isSaved: Boolean,
-          @@ -416,6 +456,10 @@ private fun HomePosterPreviewCard(
+               trailerEnabled: Boolean,
+               trailerSoundEnabled: Boolean,
+          -    trailerStartSeconds: Int,
+               trailerPlaybackSource: TrailerPlaybackSource?,
+               modifier: Modifier,
+               onClick: (() -> Unit)?,
+          @@ -416,6 +452,10 @@ private fun HomePosterPreviewCard(
                val tokens = MaterialTheme.nuvio
                val shape = RoundedCornerShape(NuvioTokens.Radius.xl)
                val previewBackground = tokens.colors.background
@@ -1903,16 +2015,16 @@ jobs:
                val clickInteractionSource = remember { MutableInteractionSource() }
                var logoLoadError by remember(item.type, item.id, item.logo) { mutableStateOf(false) }
                val logoUrl = item.logo?.takeIf { it.isNotBlank() && !logoLoadError }
-          @@ -459,6 +503,8 @@ private fun HomePosterPreviewCard(
+          @@ -458,7 +498,7 @@ private fun HomePosterPreviewCard(
+                           HomePosterHoverTrailer(
                                playbackSource = trailerPlaybackSource,
                                soundEnabled = trailerSoundEnabled,
-                               startPositionSeconds = trailerStartSeconds,
-          +                    previewLimitMs = com.nuvio.app.features.home.MarqueeClipDurationMs,
+          -                    startPositionSeconds = trailerStartSeconds,
           +                    cycle = hoverSession.clips,
                                modifier = Modifier.fillMaxSize(),
                            )
                        }
-          @@ -505,6 +551,21 @@ private fun HomePosterPreviewCard(
+          @@ -505,6 +545,21 @@ private fun HomePosterPreviewCard(
                            )
                        }
            
@@ -1934,7 +2046,7 @@ jobs:
                        NuvioPosterWatchedOverlay(
                            isWatched = isWatched,
                            padding = NuvioTokens.Space.s10,
-          @@ -552,6 +613,17 @@ private fun HomePosterPreviewCard(
+          @@ -552,6 +607,17 @@ private fun HomePosterPreviewCard(
                            )
                        }
            
@@ -1952,7 +2064,7 @@ jobs:
                        if (onClick != null) {
                            Spacer(modifier = Modifier.height(NuvioTokens.Space.s2))
                            Row(
-          @@ -576,7 +648,7 @@ private fun HomePosterPreviewCard(
+          @@ -576,7 +642,7 @@ private fun HomePosterPreviewCard(
                                        verticalAlignment = Alignment.CenterVertically,
                                    ) {
                                        Text(
@@ -1962,7 +2074,7 @@ jobs:
                                            maxLines = 1,
                                        )
           diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverTrailer.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverTrailer.kt
-          index bc9b29e..f1ab3a2 100644
+          index bc9b29e..90581a2 100644
           --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverTrailer.kt
           +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverTrailer.kt
           @@ -1,3 +1,4 @@
@@ -1970,37 +2082,35 @@ jobs:
            package com.nuvio.app.features.home.components
            
            import androidx.compose.animation.core.animateFloatAsState
-          @@ -28,6 +29,8 @@ internal fun HomePosterHoverTrailer(
+          @@ -26,8 +27,8 @@ private const val HoverTrailerFadeDurationMillis = 480
+           internal fun HomePosterHoverTrailer(
+               playbackSource: TrailerPlaybackSource?,
                soundEnabled: Boolean,
-               startPositionSeconds: Int,
+          -    startPositionSeconds: Int,
                modifier: Modifier = Modifier,
-          +    previewLimitMs: Long? = null,
           +    cycle: MarqueeClips? = null,
                onFinished: () -> Unit = {},
            ) {
                var trailerReady by remember(playbackSource?.videoUrl, playbackSource?.audioUrl) { mutableStateOf(false) }
-          @@ -41,10 +44,20 @@ internal fun HomePosterHoverTrailer(
-                   label = "poster_hover_trailer_alpha",
-               )
-           
-          +    LaunchedEffect(trailerReady, playbackSource, previewLimitMs) {
-          +        if (trailerReady && previewLimitMs != null) {
-          +            delay(previewLimitMs)
-          +            while (MarqueeInput.pressed) delay(100L)
-          +            trailerReady = false
-          +            trailerFinished = true
-          +        }
-          +    }
-          +
-               LaunchedEffect(trailerFinished, playbackSource) {
+          @@ -45,6 +46,8 @@ internal fun HomePosterHoverTrailer(
                    if (trailerFinished && playbackSource != null) {
                        delay(HoverTrailerFadeDurationMillis.toLong())
                        playerMounted = false
+          +            while (MarqueeInput.pressed) delay(100L)
           +            if (cycle?.current == playbackSource) cycle?.next()
                        onFinished()
                    }
                }
-          @@ -80,13 +93,5 @@ internal suspend fun resolveHomePosterHoverTrailerPlaybackSource(
+          @@ -55,7 +58,7 @@ internal fun HomePosterHoverTrailer(
+                       sourceAudioUrl = source.audioUrl,
+                       playWhenReady = !trailerFinished,
+                       muted = !soundEnabled,
+          -            startPositionMillis = startPositionSeconds.toLong() * 1_000L,
+          +            startPositionMillis = 0L,
+                       fillFrame = true,
+                       modifier = modifier.graphicsLayer { alpha = trailerAlpha },
+                       onReady = {
+          @@ -80,13 +83,5 @@ internal suspend fun resolveHomePosterHoverTrailerPlaybackSource(
            ): TrailerPlaybackSource? {
                val meta = MetaDetailsRepository.peek(type = item.type, id = item.id)
                    ?: MetaDetailsRepository.fetch(type = item.type, id = item.id)
@@ -2245,8 +2355,33 @@ jobs:
           +
           +private fun previewVolumeForDrag(adjustment: Adjustment, fallback: Int): Int =
           +    if (live === adjustment) adjustment.percent else fallback
+          diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/HoverPreviewSettingsPage.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/HoverPreviewSettingsPage.kt
+          index 8a30845..6ab63d6 100644
+          --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/HoverPreviewSettingsPage.kt
+          +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/HoverPreviewSettingsPage.kt
+          @@ -103,12 +103,14 @@ internal fun LazyListScope.hoverPreviewSettingsContent(
+                                   onCheckedChange = PosterCardStyleRepository::setHoverPreviewTrailerSoundEnabled,
+                               )
+                               SettingsGroupDivider(isTablet = isTablet)
+          -                    HoverPreviewTrailerStartSlider(
+          -                        isTablet = isTablet,
+          -                        enabled = uiState.hoverPreviewEnabled && uiState.hoverPreviewTrailerEnabled,
+          -                        startSeconds = uiState.hoverPreviewTrailerStartSeconds,
+          -                    )
+          -                    SettingsGroupDivider(isTablet = isTablet)
+          +                    if (!com.nuvio.app.isDesktop) {
+          +                        HoverPreviewTrailerStartSlider(
+          +                            isTablet = isTablet,
+          +                            enabled = uiState.hoverPreviewEnabled && uiState.hoverPreviewTrailerEnabled,
+          +                            startSeconds = uiState.hoverPreviewTrailerStartSeconds,
+          +                        )
+          +                        SettingsGroupDivider(isTablet = isTablet)
+          +                    }
+                               SettingsSwitchRow(
+                                   title = stringResource(Res.string.settings_home_hero_trailer_enabled),
+                                   description = stringResource(Res.string.settings_home_hero_trailer_enabled_description),
           diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PosterCustomizationSettingsPage.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PosterCustomizationSettingsPage.kt
-          index ffab2b5..54505af 100644
+          index ffab2b5..51d8282 100644
           --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PosterCustomizationSettingsPage.kt
           +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PosterCustomizationSettingsPage.kt
           @@ -1,3 +1,4 @@
@@ -2316,7 +2451,7 @@ jobs:
           +                    Text(when (uiState.marqueeTrailerPriority) {
           +                        "Direct only" -> "Use direct add-on previews. Keep artwork when no direct video is available."
           +                        "Auto" -> "Use the best available match, including YouTube, before checking other add-ons."
-          +                        else -> "Check enabled metadata add-ons for direct video first. YouTube links, including those from TMDB, are a fallback."
+          +                        else -> "Prefer full trailers, checking direct add-on streams before YouTube. Use shorter clips when no trailer plays."
           +                    })
           +                    Text("Local trailer cache • direct videos that allow caching")
           +                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2491,10 +2626,10 @@ jobs:
           +}
           diff --git a/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueePriorityTest.kt b/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueePriorityTest.kt
           new file mode 100644
-          index 0000000..e3291c0
+          index 0000000..53d78e8
           --- /dev/null
           +++ b/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueePriorityTest.kt
-          @@ -0,0 +1,28 @@
+          @@ -0,0 +1,37 @@
           +package com.nuvio.app.features.home
           +
           +import com.nuvio.app.features.details.MetaTrailer
@@ -2521,6 +2656,15 @@ jobs:
           +            assertNull(chooseMarqueeTrailer(listOf(direct.copy(url=url)), "Direct only", true))
           +        }
           +        assertNull(chooseMarqueeTrailer(listOf(direct.copy(type="Movie")), "Integrations first", true))
+          +    }
+          +
+          +    @Test fun preferFullTrailersAndRespectDirectOnly() {
+          +        val teaser = direct.copy(type = "Teaser")
+          +        val options = listOf(teaser, yt)
+          +        assertNull(chooseMarqueeTrailer(options, "Integrations first", false))
+          +        assertEquals(yt, chooseMarqueeTrailer(options, "Integrations first", true))
+          +        assertEquals(teaser, chooseMarqueeTrailer(options, "Direct only", true))
+          +        assertEquals(direct, chooseMarqueeTrailer(listOf(direct, yt.copy(type="Clip")), "Auto", true))
           +    }
           +}
           diff --git a/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueeRowsTest.kt b/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueeRowsTest.kt
@@ -2606,10 +2750,10 @@ jobs:
           +}
           diff --git a/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueeSequenceTest.kt b/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueeSequenceTest.kt
           new file mode 100644
-          index 0000000..d965acd
+          index 0000000..3c7a637
           --- /dev/null
           +++ b/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueeSequenceTest.kt
-          @@ -0,0 +1,32 @@
+          @@ -0,0 +1,39 @@
           +package com.nuvio.app.features.home
           +import kotlin.test.*
           +
@@ -2633,13 +2777,20 @@ jobs:
           +        assertTrue(clips.exhausted)
           +        assertFalse(clips.needsLookup)
           +    }
-          +    @Test fun independentTitlesAndTiming() {
+          +    @Test fun independentTitles() {
           +        val first = MarqueeSequence("a")
           +        val other = MarqueeSequence("b")
           +        first.advance("c")
           +        assertEquals("b",other.current)
           +        assertTrue(other.needsLookup)
-          +        assertEquals(25000L,MarqueeClipDurationMs)
+          +    }
+          +
+          +    @Test fun playbackAndLoadingHaveNoCarouselDeadline() {
+          +        assertNull(BannerPhase.Loading.advanceDelay(false))
+          +        assertNull(BannerPhase.Playing.advanceDelay(false))
+          +        BannerPhase.entries.forEach { assertNull(it.advanceDelay(true)) }
+          +        assertEquals(8000L, BannerPhase.Artwork.advanceDelay(false))
+          +        assertEquals(1000L, BannerPhase.Finished.advanceDelay(false))
           +    }
           +}
           diff --git a/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueeVolumeTest.kt b/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueeVolumeTest.kt
@@ -3273,11 +3424,11 @@ jobs:
           $dir = 'composeApp/build/compose/binaries/main/app/Nuvio'
           if (!(Test-Path "$dir/Nuvio.exe")) { throw 'Missing Windows launcher' }
           Copy-Item LICENSE "$dir/LICENSE.txt"
-          "Marquee 0.6.4 - independent test build. Close official Nuvio before opening Nuvio.exe. F11 switches full screen. Sign in with your existing Nuvio account and select your usual profile. See the Marquee section of poster settings." | Set-Content "$dir/START-HERE.txt"
+          "Marquee 0.6.5 - independent test build. Close official Nuvio before opening Nuvio.exe. F11 switches full screen. Sign in with your existing Nuvio account and select your usual profile. See the Marquee section of poster settings." | Set-Content "$dir/START-HERE.txt"
       - name: Save Windows application
         uses: actions/upload-artifact@v7
         with:
-          name: Marquee-0.6.4-Windows-x64
+          name: Marquee-0.6.5-Windows-x64
           path: composeApp/build/compose/binaries/main/app/Nuvio/
           if-no-files-found: error
           retention-days: 7
