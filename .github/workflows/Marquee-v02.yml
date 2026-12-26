@@ -7,11 +7,11 @@ on:
 permissions:
   contents: read
 env:
-  MARQUEE_VERSION: '0.8.1'
-  NUVIO_DESKTOP_VERSION_NAME: '0.8.1'
+  MARQUEE_VERSION: '0.9.0'
+  NUVIO_DESKTOP_VERSION_NAME: '0.9.0'
 jobs:
   portable:
-    if: github.event_name == 'workflow_dispatch' || github.event.before == 'cfb97c682da58408cabb54543fe32b497aaac584'
+    if: github.event_name == 'workflow_dispatch' || github.event.before == '1c37c6b1ac162f9eeaa57b6e8079c3aa5e4d273c'
     runs-on: windows-2022
     timeout-minutes: 90
     env:
@@ -125,7 +125,7 @@ jobs:
           retention-days: 7
 
   mac:
-    if: github.event_name == 'workflow_dispatch' || github.event.before == 'cfb97c682da58408cabb54543fe32b497aaac584'
+    if: github.event_name == 'workflow_dispatch' || github.event.before == '1c37c6b1ac162f9eeaa57b6e8079c3aa5e4d273c'
     runs-on: macos-26
     timeout-minutes: 75
     env:
@@ -275,7 +275,7 @@ jobs:
             # Never replace a previously published release with different bytes.
             echo "Release already exists. Checking exact asset digests."
           else
-            gh release create "$tag" "$win" "$mac" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Marquee $MARQUEE_VERSION" --notes "Prefer higher-resolution video for hover, banner and detail trailers, with lower-resolution fallbacks. Existing profiles remain separate from the application. Source: versioned patch and build recipe in this repository (GPL-3.0). Mac package is ad-hoc signed, not notarized."
+            gh release create "$tag" "$win" "$mac" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Marquee $MARQUEE_VERSION" --notes "Trailer discovery, optional AniList and Vimeo matching, TMDB languages, server extras, local favourites, online search and moving artwork. Open Poster Card Style to configure discovery or Trailer options on a title to choose a file. Existing profiles remain separate from the application. Source: versioned patch and build recipe in this repository (GPL-3.0). Mac package is ad-hoc signed, not notarized."
           fi
           for asset in "$win" "$mac"; do
             expected="sha256:$(sha256sum "$asset" | cut -d' ' -f1)"
