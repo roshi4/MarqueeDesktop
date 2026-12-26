@@ -7,11 +7,11 @@ on:
 permissions:
   contents: read
 env:
-  MARQUEE_VERSION: '0.9.4'
-  NUVIO_DESKTOP_VERSION_NAME: '0.9.4'
+  MARQUEE_VERSION: '0.9.5'
+  NUVIO_DESKTOP_VERSION_NAME: '0.9.5'
 jobs:
   portable:
-    if: github.event_name == 'workflow_dispatch' || github.event.before == '0faf555624faeb9402d55156a4b7113c83d27bf9'
+    if: github.event_name == 'workflow_dispatch' || github.event.before == '8ec59b2c0d78544b67306d2f2f7dc233b64a592a'
     runs-on: windows-2022
     timeout-minutes: 90
     env:
@@ -57,7 +57,7 @@ jobs:
           $env:MARQUEE_UPDATE_ARCHIVE = Join-Path $base 'fixture.zip'
           $env:MARQUEE_UPDATE_PID = '2147483646'
           $env:MARQUEE_UPDATE_OLD = '0.9.2'
-          $env:MARQUEE_UPDATE_NEW = '0.9.4'
+          $env:MARQUEE_UPDATE_NEW = '0.9.5'
           foreach ($folder in @($env:MARQUEE_UPDATE_ROOT,$env:MARQUEE_UPDATE_STAGE,$env:MARQUEE_UPDATE_BACKUP)) {
             New-Item -ItemType Directory -Path $folder -Force | Out-Null
           }
@@ -66,9 +66,9 @@ jobs:
             New-Item -ItemType Directory -Path "$folder/app","$folder/runtime" | Out-Null
           }
           '0.9.2' | Set-Content "$env:MARQUEE_UPDATE_ROOT/MARQUEE-VERSION.txt"
-          '0.9.4' | Set-Content "$env:MARQUEE_UPDATE_STAGE/MARQUEE-VERSION.txt"
+          '0.9.5' | Set-Content "$env:MARQUEE_UPDATE_STAGE/MARQUEE-VERSION.txt"
           & ./composeApp/src/desktopMain/resources/MarqueeUpdateWindows.ps1
-          if ((Get-Content "$env:MARQUEE_UPDATE_ROOT/MARQUEE-VERSION.txt") -ne '0.9.4') { throw 'Version swap failed' }
+          if ((Get-Content "$env:MARQUEE_UPDATE_ROOT/MARQUEE-VERSION.txt") -ne '0.9.5') { throw 'Version swap failed' }
           if ((Get-Content "$env:MARQUEE_UPDATE_BACKUP/MARQUEE-VERSION.txt") -ne '0.9.2') { throw 'Missing backup' }
       - name: Retrieve and verify Windows player
         shell: bash
@@ -149,7 +149,7 @@ jobs:
           retention-days: 7
 
   mac:
-    if: github.event_name == 'workflow_dispatch' || github.event.before == '0faf555624faeb9402d55156a4b7113c83d27bf9'
+    if: github.event_name == 'workflow_dispatch' || github.event.before == '8ec59b2c0d78544b67306d2f2f7dc233b64a592a'
     runs-on: macos-26
     timeout-minutes: 75
     env:
@@ -299,7 +299,7 @@ jobs:
             # Never replace a previously published release with different bytes.
             echo "Release already exists. Checking exact asset digests."
           else
-            gh release create "$tag" "$win" "$mac" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Marquee $MARQUEE_VERSION" --notes "Personalised recommendations based on recent viewing and enabled metadata integrations, muted ambient cinema after two idle minutes, enriched hover cards, and smart collections. Configure ambient timing, hover detail and home rows in Poster Card Style. Existing profiles remain separate from the application. Source: versioned patch and build recipe in this repository (GPL-3.0). Mac package is ad-hoc signed, not notarized."
+            gh release create "$tag" "$win" "$mac" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Marquee $MARQUEE_VERSION" --notes "Trailer playback recovery: allow the underlying extractor its full time budget, avoid competing background extraction, preserve verified trailer IDs as fallback, add redacted session diagnostics and direct trailer cache warming. All 0.9.4 features remain; configure diagnostics under Poster Card Style → Marquee. Existing profiles remain separate from the application. Source: versioned patch and build recipe in this repository (GPL-3.0). Mac package is ad-hoc signed, not notarized."
           fi
           for asset in "$win" "$mac"; do
             expected="sha256:$(sha256sum "$asset" | cut -d' ' -f1)"
