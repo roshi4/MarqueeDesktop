@@ -4,10 +4,13 @@ on:
   push:
     branches: ['integration/codeinexo']
     paths: ['.github/workflows/Marquee-integration.yml', 'marquee/codeinexo.patch']
+concurrency:
+  group: marquee-integration
+  cancel-in-progress: true
 permissions:
   contents: read
 env:
-  MARQUEE_VERSION: '0.9.5'
+  MARQUEE_VERSION: '0.10.0-preview.1'
   NUVIO_DESKTOP_VERSION_NAME: '0.10.0-preview.1'
 jobs:
   portable:
@@ -42,7 +45,7 @@ jobs:
         shell: bash
         run: |
           set -eu
-          cp recipe/marquee/v"$MARQUEE_VERSION".patch marquee.patch
+          cp recipe/marquee/v0.9.5.patch marquee.patch
           cp recipe/marquee/codeinexo.patch integration.patch
           git apply --check --ignore-space-change marquee.patch
           git apply --ignore-space-change marquee.patch
@@ -116,7 +119,7 @@ jobs:
           Copy-Item LICENSE "$dir/LICENSE.txt"
           "Marquee $env:MARQUEE_VERSION - independent test build. Close official Nuvio before opening Nuvio.exe. F11 switches full screen. Sign in with your existing Nuvio account and select your usual profile. See the Marquee section of poster settings." | Set-Content "$dir/START-HERE.txt"
           $env:MARQUEE_VERSION | Set-Content -Encoding ascii "$dir/MARQUEE-VERSION.txt"
-          $archive = "$env:GITHUB_WORKSPACE/Marquee-XO-preview-Windows-x64.zip"
+          $archive = "$env:GITHUB_WORKSPACE/Marquee-$env:MARQUEE_VERSION-Windows-x64.zip"
           Push-Location $dir
           try {
             & 7z a -tzip -mx=5 $archive Nuvio.exe app runtime LICENSE.txt START-HERE.txt MARQUEE-VERSION.txt
@@ -175,7 +178,7 @@ jobs:
           git fetch --no-recurse-submodules --depth=1 origin "$revision"
           git checkout --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$revision"
-          cp ../recipe/marquee/v"$MARQUEE_VERSION".patch marquee.patch
+          cp ../recipe/marquee/v0.9.5.patch marquee.patch
           cp ../recipe/marquee/codeinexo.patch integration.patch
           git apply --check --ignore-space-change marquee.patch
           git apply --ignore-space-change marquee.patch
