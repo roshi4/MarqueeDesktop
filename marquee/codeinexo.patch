@@ -12,6 +12,405 @@ index 46d0b3f..3ba7c71 100644
 +files derive from codeineXO/NuvioCodeineXO commit 1b52fe77c22e8df41f0de7f8ebad2748f4671ef1
 +under GPL-3.0. Marquee adaptations include profile storage, optional manual fallback,
 +the filter dialog and integration with native stream selection. Filters apply per provider.
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/core/ui/PosterCardStyleRepository.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/core/ui/PosterCardStyleRepository.kt
+index 477ea77..1900d52 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/core/ui/PosterCardStyleRepository.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/core/ui/PosterCardStyleRepository.kt
+@@ -58,6 +58,13 @@ private data class StoredPosterCardStylePreferences(
+     val marqueeTrailerPriority: String = "Integrations first",
+     val marqueeVolume: Int = com.nuvio.app.features.home.DefaultMarqueeVolume,
+     val marqueeDiskGB: Int = 5,
++    val marqueeFiller: Boolean = false,
++    val marqueeSkipFiller: Boolean = false,
++    val marqueeGlow: Boolean = false,
++    val marqueeControllerX: Boolean = false,
++    val marqueeNight: Boolean = false,
++    val marqueeSmoothing: Boolean = false,
++    val marqueeDual: Boolean = false,
+     val marqueeWarm: Boolean = true,
+     val marqueeRank: Boolean = true,
+     val marqueePicks: Boolean = true,
+@@ -88,6 +95,13 @@ data class PosterCardStyleUiState(
+     val marqueeHidden: List<String> = emptyList(),
+     val marqueeTrailerPriority: String = "Integrations first",
+     val marqueeDiskGB: Int = 5,
++    val marqueeFiller: Boolean = false,
++    val marqueeSkipFiller: Boolean = false,
++    val marqueeGlow: Boolean = false,
++    val marqueeControllerX: Boolean = false,
++    val marqueeNight: Boolean = false,
++    val marqueeSmoothing: Boolean = false,
++    val marqueeDual: Boolean = false,
+     val marqueeWarm: Boolean = true,
+     val marqueeRank: Boolean = true,
+     val marqueePicks: Boolean = true,
+@@ -272,6 +286,48 @@ object PosterCardStyleRepository {
+         marqueeResize(_uiState.value.marqueeDiskGB)
+     }
+ 
++    fun setMarqueeFiller(enabled: Boolean) {
++        ensureLoaded()
++        _uiState.value = _uiState.value.copy(marqueeFiller = enabled)
++        persist()
++    }
++
++    fun setMarqueeSkipFiller(enabled: Boolean) {
++        ensureLoaded()
++        _uiState.value = _uiState.value.copy(marqueeSkipFiller = enabled)
++        persist()
++    }
++
++    fun setMarqueeGlow(enabled: Boolean) {
++        ensureLoaded()
++        _uiState.value = _uiState.value.copy(marqueeGlow = enabled)
++        persist()
++    }
++
++    fun setMarqueeControllerX(enabled: Boolean) {
++        ensureLoaded()
++        _uiState.value = _uiState.value.copy(marqueeControllerX = enabled)
++        persist()
++    }
++
++    fun setMarqueeNight(enabled: Boolean) {
++        ensureLoaded()
++        _uiState.value = _uiState.value.copy(marqueeNight = enabled)
++        persist()
++    }
++
++    fun setMarqueeSmoothing(enabled: Boolean) {
++        ensureLoaded()
++        _uiState.value = _uiState.value.copy(marqueeSmoothing = enabled)
++        persist()
++    }
++
++    fun setMarqueeDual(enabled: Boolean) {
++        ensureLoaded()
++        _uiState.value = _uiState.value.copy(marqueeDual = enabled)
++        persist()
++    }
++
+     fun setMarqueeWarm(enabled: Boolean) {
+         ensureLoaded()
+         _uiState.value = _uiState.value.copy(marqueeWarm = enabled)
+@@ -391,6 +447,13 @@ object PosterCardStyleRepository {
+                 marqueeHidden = stored.marqueeHidden,
+                 marqueeTrailerPriority = stored.marqueeTrailerPriority,
+                 marqueeDiskGB = stored.marqueeDiskGB.coerceIn(0,5),
++                marqueeFiller = stored.marqueeFiller,
++                marqueeSkipFiller = stored.marqueeSkipFiller,
++                marqueeGlow = stored.marqueeGlow,
++                marqueeControllerX = stored.marqueeControllerX,
++                marqueeNight = stored.marqueeNight,
++                marqueeSmoothing = stored.marqueeSmoothing,
++                marqueeDual = stored.marqueeDual,
+                 marqueeWarm = stored.marqueeWarm,
+                 marqueeRank = stored.marqueeRank,
+                 marqueePicks = stored.marqueePicks,
+@@ -429,6 +492,13 @@ object PosterCardStyleRepository {
+                     marqueeTrailerPriority = _uiState.value.marqueeTrailerPriority,
+                     marqueeVolume = savedGain.value,
+                     marqueeDiskGB = _uiState.value.marqueeDiskGB,
++                    marqueeFiller = _uiState.value.marqueeFiller,
++                    marqueeSkipFiller = _uiState.value.marqueeSkipFiller,
++                    marqueeGlow = _uiState.value.marqueeGlow,
++                    marqueeControllerX = _uiState.value.marqueeControllerX,
++                    marqueeNight = _uiState.value.marqueeNight,
++                    marqueeSmoothing = _uiState.value.marqueeSmoothing,
++                    marqueeDual = _uiState.value.marqueeDual,
+                     marqueeWarm = _uiState.value.marqueeWarm,
+                     marqueeRank = _uiState.value.marqueeRank,
+                     marqueePicks = _uiState.value.marqueePicks,
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MarqueeFiller.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MarqueeFiller.kt
+new file mode 100644
+index 0000000..7c982cd
+--- /dev/null
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MarqueeFiller.kt
+@@ -0,0 +1,124 @@
++// Episode parser adapted from codeineXO/NuvioCodeineXO 1b52fe77c22e8df41f0de7f8ebad2748f4671ef1, GPL-3.0.
++package com.nuvio.app.features.details
++
++import androidx.compose.runtime.*
++import com.nuvio.app.core.ui.rememberPosterCardStyleUiState
++import com.nuvio.app.features.addons.httpGetText
++import com.nuvio.app.features.profiles.ProfileRepository
++import kotlinx.coroutines.*
++
++internal data class AnimeFillerEpisodes(val fillers:Set<Int> = emptySet(),val mixed:Set<Int> = emptySet())
++
++internal object MarqueeFiller {
++    private val CONDENSED_DIV_REGEX = Regex("""(?s)<div class="([^"]*(?:filler|mixed)[^"]*)"[^>]*>.*?<span class="Episodes">(.*?)</span>""")
++    private val EPISODE_RANGE_REGEX = Regex("""(\d+)(?:\s*-\s*(\d+))?""")
++    private val ROW_REGEX = Regex("""<tr class="([^"]+)"[^>]*>\s*<td class="Number">(\d+)</td>""")
++    internal fun parseAflHtml(html: String): AnimeFillerEpisodes {
++        val fillers = mutableSetOf<Int>()
++        val mixed = mutableSetOf<Int>()
++
++        // 1. Parse condensed list: <div class="mixed_canon/filler"> and <div class="filler">
++        CONDENSED_DIV_REGEX.findAll(html).forEach { match ->
++            val classAttr = match.groupValues[1]
++            val episodesHtml = match.groupValues[2]
++            val target = when {
++                classAttr.contains("mixed", ignoreCase = true) -> mixed
++                classAttr.contains("filler", ignoreCase = true) -> fillers
++                else -> null
++            } ?: return@forEach
++
++            val textOnly = episodesHtml.replace(Regex("""<[^>]+>"""), " ")
++            EPISODE_RANGE_REGEX.findAll(textOnly).forEach { rangeMatch ->
++                val start = rangeMatch.groupValues[1].toIntOrNull() ?: return@forEach
++                val end = rangeMatch.groupValues[2].takeIf { it.isNotBlank() }?.toIntOrNull() ?: start
++                if (start in 1..20000 && end in start..20000) for (ep in start..end) {
++                    target.add(ep)
++                }
++            }
++        }
++
++        // 2. Parse episode rows: <tr class="...">...<td class="Number">X</td>
++        ROW_REGEX.findAll(html).forEach { match ->
++            val classAttr = match.groupValues[1]
++            val ep = match.groupValues[2].toIntOrNull() ?: return@forEach
++            if (classAttr.contains("mixed", ignoreCase = true)) {
++                mixed.add(ep)
++            } else if (classAttr.contains("filler", ignoreCase = true)) {
++                fillers.add(ep)
++            }
++        }
++
++        // Ensure mixed episodes are never categorized as pure filler
++        fillers.removeAll(mixed)
++
++        return AnimeFillerEpisodes(fillers = fillers, mixed = mixed)
++    }
++
++
++    private val cached = linkedMapOf<Pair<Int,String>,AnimeFillerEpisodes>()
++    suspend fun lookup(meta:MetaDetails,profile:Int):AnimeFillerEpisodes? {
++        if (meta.videos.none { it.season == 1 } || meta.type !in listOf("series","anime")) return null
++        if (meta.type != "anime" && meta.genres.none { it.equals("anime",true) } &&
++            !(meta.genres.any { it.equals("animation",true) } && meta.language?.lowercase() in setOf("ja","jpn","japanese")) &&
++            !meta.id.startsWith("kitsu:") && !meta.id.startsWith("mal:")) return null
++        val slug=meta.name.lowercase().replace("&","and").replace(Regex("[^a-z0-9]+"),"-").trim('-')
++        if (slug.length !in 2..90 || profile!=ProfileRepository.activeProfileId) return null
++        val key = profile to slug
++        cached[key]?.let { return it }
++        val markers=try {
++            withTimeoutOrNull(5500L) {
++                val html=httpGetText("https://www.animefillerlist.com/shows/$slug")
++                withContext(Dispatchers.Default) { parseAflHtml(html.take(2_000_000)) }
++            }
++        } catch (cancel:CancellationException) { throw cancel } catch (_:Exception) { null } ?: return null
++        if (profile!=ProfileRepository.activeProfileId) return null
++        if (cached.size>=64) cached.remove(cached.keys.first())
++        cached[key]=markers
++        return markers
++    }
++
++    fun apply(meta:MetaDetails,markers:AnimeFillerEpisodes,hide:Boolean,keep:Pair<Int?,Int?>?=null):MetaDetails {
++        // Without a verified mapping never reinterpret a later season's episode 1 as absolute episode 1.
++        val videos=meta.videos.mapNotNull { v ->
++            val n=v.episode
++            when {
++                n==null || v.season!=1 -> v
++                n in markers.mixed -> v.copy(title="Mixed canon · "+v.title)
++                n !in markers.fillers -> v
++                hide && keep!=(v.season to n) -> null
++                else -> v.copy(title="Filler · "+v.title)
++            }
++        }
++        return if (videos.none { it.season!=null && it.season>0 }) meta else meta.copy(videos=videos)
++    }
++}
++
++@Composable
++internal fun rememberMarkedSeries(meta:MetaDetails?,keep:Pair<Int?,Int?>?=null):MetaDetails? {
++    val style=rememberPosterCardStyleUiState()
++    if (meta==null || !style.marqueeFiller || !com.nuvio.app.isDesktop) return meta
++    val profile=ProfileRepository.activeProfileId
++    var markers by remember(profile,meta.id,meta.name) { mutableStateOf<AnimeFillerEpisodes?>(null) }
++    LaunchedEffect(profile,meta.id,meta.name,meta.videos.isEmpty(),meta.genres,meta.language) {
++        markers=MarqueeFiller.lookup(meta,profile)
++    }
++    return remember(markers,meta,style.marqueeSkipFiller,keep) {
++        markers?.let { MarqueeFiller.apply(meta,it,style.marqueeSkipFiller,keep) } ?: meta
++    }
++}
++
++internal fun marqueeSecondTrack(primary:String?,tracks:List<Pair<String,String>>):Int {
++    fun language(value:String?) = when (value?.lowercase()?.substringBefore('-')?.substringBefore('_')) {
++        "ja","jpn","japanese" -> "ja"
++        "en","eng","english" -> "en"
++        else -> null
++    }
++    val desired = when (language(primary)) {
++        "ja" -> "en"
++        "en" -> "ja"
++        else -> return -1
++    }
++    return tracks.firstNotNullOfOrNull { (id,lang) ->
++        id.toIntOrNull()?.takeIf { it > 0 && language(lang)==desired }
++    } ?: -1
++}
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
+index 9eb1384..a00a59d 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
+@@ -259,8 +259,8 @@ fun MetaDetailsScreen(
+         shuffleWasInactive = !active
+     }
+     val uiState by MetaDetailsRepository.uiState.collectAsStateWithLifecycle()
+-    val displayedMeta = uiState.meta?.takeIf { it.type == type && it.id == id }
+-        ?: MetaDetailsRepository.peek(type, id)
++    val displayedMeta = rememberMarkedSeries(uiState.meta?.takeIf { it.type == type && it.id == id }
++        ?: MetaDetailsRepository.peek(type, id))
+     val metaScreenSettingsUiState by remember {
+         MetaScreenSettingsRepository.ensureLoaded()
+         MetaScreenSettingsRepository.uiState
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeBackdrop.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeBackdrop.kt
+index 82af527..0af2aad 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeBackdrop.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeBackdrop.kt
+@@ -130,8 +130,7 @@ internal fun HomeBackdrop(state: HomeBackdropState, listState: LazyListState) {
+     }
+     if (!state.cinematic) {
+         Box(Modifier.fillMaxSize().drawBehind { drawRect(state.color.value) })
+-        return
+-    }
++    } else {
+ 
+     CinematicBackground(
+         listState = listState,
+@@ -139,6 +138,20 @@ internal fun HomeBackdrop(state: HomeBackdropState, listState: LazyListState) {
+         next = rememberBlurredArtwork(state.second),
+         progress = { state.progress },
+     )
++    }
++    val glow = com.nuvio.app.core.ui.rememberPosterCardStyleUiState().marqueeGlow
++    if (glow && state.enabled) {
++        val dominant = state.settled?.dominant ?: Color.Transparent
++        val glowColor by androidx.compose.animation.animateColorAsState(dominant,
++            animationSpec=androidx.compose.animation.core.tween(700),label="Aurora")
++        Box(Modifier.fillMaxSize().drawBehind {
++            drawRect(androidx.compose.ui.graphics.Brush.radialGradient(
++                listOf(glowColor.copy(alpha=glowColor.alpha*.38f),Color.Transparent),
++                center=androidx.compose.ui.geometry.Offset(size.width*.85f,size.height*.65f),
++                radius=size.maxDimension*.85f))
++        })
++    }
++
+ }
+ 
+ @Composable
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterCard.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterCard.kt
+index cac48fa..391942c 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterCard.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterCard.kt
+@@ -3,6 +3,14 @@ package com.nuvio.app.features.home.components
+ 
+ import androidx.compose.foundation.interaction.MutableInteractionSource
+ import androidx.compose.runtime.Composable
++import androidx.compose.foundation.interaction.collectIsHoveredAsState
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.setValue
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.draw.shadow
+ import androidx.compose.runtime.remember
+ import androidx.compose.ui.Modifier
+ import com.nuvio.app.core.format.formatReleaseDateForDisplay
+@@ -52,6 +60,19 @@ fun HomePosterCard(
+         null
+     }
+ 
++    var glow by remember(imageUrl) { mutableStateOf(Color.Transparent) }
++    val highlighted = posterCardStyle.marqueeGlow && sharedHoverSource?.collectIsHoveredAsState()?.value == true
++    val context = coil3.compose.LocalPlatformContext.current
++    LaunchedEffect(highlighted,imageUrl) {
++        if (highlighted && glow==Color.Transparent && !imageUrl.isNullOrBlank()) {
++            kotlinx.coroutines.delay(160)
++            val image = com.nuvio.app.core.ui.loadArtworkThumbnail(context,imageUrl) ?: return@LaunchedEffect
++            glow = com.nuvio.app.core.ui.prepareHeroArtwork(image,false)?.dominant ?: Color.Transparent
++        }
++    }
++    val halo = if (highlighted && glow!=Color.Transparent) Modifier.shadow(
++        16.dp,androidx.compose.foundation.shape.RoundedCornerShape(posterCardStyle.cornerRadiusDp.dp),
++        clip=false,ambientColor=glow,spotColor=glow) else Modifier
+     HomePosterHoverPreview(
+         item = item,
+         isWatched = isWatched,
+@@ -63,7 +84,7 @@ fun HomePosterCard(
+             title = if (isDesktop && imageUrl.isNullOrBlank() && item.releaseInfo?.contains("•") == true)
+                 item.name + "\n" + item.releaseInfo else item.name,
+             imageUrl = imageUrl?.takeIf { it.isNotBlank() },
+-            modifier = modifier.then(hoverModifier),
++            modifier = modifier.then(halo).then(hoverModifier),
+             fallbackImageUrl = fallbackImageUrl,
+             basePosterWidthDp = desktopCatalogShelfPosterBaseWidthDp(posterCardStyle.widthDp),
+             shape = if (isLandscapeMode) NuvioPosterShape.Landscape else item.posterShape.toNuvioPosterShape(),
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenContent.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenContent.kt
+index ff489ee..c0d17ac 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenContent.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenContent.kt
+@@ -114,9 +114,9 @@ internal fun PlayerScreenContent(args: PlayerScreenArgs) {
+                     handled
+                 }
+                 is ControllerEvent.ButtonPressed -> when (event.button) {
+-                    XboxButton.A -> PlayerControllerBridge.dispatch(PlayerCommand.TogglePlayback)
++                    XboxButton.A -> PlayerControllerBridge.dispatch(if (com.nuvio.app.core.ui.PosterCardStyleRepository.uiState.value.marqueeControllerX) PlayerCommand.Audio else PlayerCommand.TogglePlayback)
+                     XboxButton.B -> PlayerControllerBridge.dispatch(PlayerCommand.Back)
+-                    XboxButton.X -> PlayerControllerBridge.dispatch(PlayerCommand.Audio)
++                    XboxButton.X -> PlayerControllerBridge.dispatch(if (com.nuvio.app.core.ui.PosterCardStyleRepository.uiState.value.marqueeControllerX) PlayerCommand.TogglePlayback else PlayerCommand.Audio)
+                     XboxButton.Y -> PlayerControllerBridge.dispatch(PlayerCommand.Subtitles)
+                     XboxButton.LB, XboxButton.LT -> PlayerControllerBridge.dispatch(PlayerCommand.SeekBack)
+                     XboxButton.RB, XboxButton.RT -> PlayerControllerBridge.dispatch(PlayerCommand.SeekForward)
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeEffects.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeEffects.kt
+index 956a6e7..823c3bc 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeEffects.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeEffects.kt
+@@ -824,8 +824,12 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
+         }
+     }
+ 
++    val markedVideos = com.nuvio.app.features.details.rememberMarkedSeries(
++        playerMeta?.takeIf { it.id == parentMetaId && it.videos == playerMetaVideos },
++        activeSeasonNumber to activeEpisodeNumber,
++    )?.videos ?: playerMetaVideos
+     LaunchedEffect(
+-        playerMetaVideos,
++        markedVideos,
+         shuffleSettings,
+         profileId,
+         parentMetaId,
+@@ -834,7 +838,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
+         watchProgressUiState.entries,
+         watchedUiState.watchedKeys,
+     ) {
+-        if (!isSeries || playerMetaVideos.isEmpty()) {
++        if (!isSeries || markedVideos.isEmpty()) {
+             nextEpisodeInfo = null
+             return@LaunchedEffect
+         }
+@@ -842,15 +846,15 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
+         val curEpisode = activeEpisodeNumber ?: return@LaunchedEffect
+         val nextVideo = if (shuffleSettings.enabled) {
+             EpisodeShuffleRepository.shuffle.select(
+-                profileId, parentMetaId, playerMetaVideos, shuffleSettings.includeWatched,
+-                watchedShuffleEpisodes(parentMetaId, parentMetaType, playerMetaVideos, watchedUiState.watchedKeys),
++                profileId, parentMetaId, markedVideos, shuffleSettings.includeWatched,
++                watchedShuffleEpisodes(parentMetaId, parentMetaType, markedVideos, watchedUiState.watchedKeys),
+                 shuffleEpisodeProgress(parentMetaId, watchProgressUiState.entries),
+                 ShuffleSurface.PLAYBACK, current = curSeason to curEpisode,
+             )
+         } else {
+             EpisodeShuffleRepository.shuffle.clearSelection(profileId, parentMetaId, ShuffleSurface.PLAYBACK)
+             PlayerNextEpisodeRules.resolveNextEpisode(
+-                videos = playerMetaVideos,
++                videos = markedVideos,
+                 currentSeason = curSeason,
+                 currentEpisode = curEpisode,
+             )
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeSourceFallback.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeSourceFallback.kt
 index f76ae98..19fd06c 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeSourceFallback.kt
@@ -65,6 +464,37 @@ index edf800c..2355d6d 100644
          P2pSettingsRepository.onProfileChanged()
          UsenetRepository.onProfileChanged()
          HomeCatalogSettingsRepository.onProfileChanged()
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PosterCustomizationSettingsPage.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PosterCustomizationSettingsPage.kt
+index 86f4eb2..641761c 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PosterCustomizationSettingsPage.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PosterCustomizationSettingsPage.kt
+@@ -218,6 +218,26 @@ internal fun LazyListScope.posterCustomizationSettingsContent(
+                     Text("Move the pointer, scroll or press a key to leave cinema mode.")
+                     NuvioActionLabel(text = "Trailer playback diagnostics",
+                         onClick = { com.nuvio.app.features.home.previewServices?.diagnostics() })
++                    PosterToggleRow("Anime filler markers • look up anime titles on AnimeFillerList", uiState.marqueeFiller,
++                        PosterCardStyleRepository::setMarqueeFiller)
++                    if (uiState.marqueeFiller) {
++                        PosterToggleRow("Hide pure filler and skip in Up Next",uiState.marqueeSkipFiller,
++                            PosterCardStyleRepository::setMarqueeSkipFiller)
++                        Text("Season 1 only. Mixed canon and later seasons stay visible.",style=MaterialTheme.typography.bodySmall)
++                    }
++                    PosterToggleRow("Adaptive poster glow and aurora backdrop",uiState.marqueeGlow,
++                        PosterCardStyleRepository::setMarqueeGlow)
++                    PosterToggleRow("Controller X plays or pauses • A opens audio",uiState.marqueeControllerX,
++                        PosterCardStyleRepository::setMarqueeControllerX)
++                    Text("Built-in player • applies on next playback")
++                    PosterToggleRow("Night mode • compress loud peaks", uiState.marqueeNight,
++                        PosterCardStyleRepository::setMarqueeNight)
++                    PosterToggleRow("Motion smoothing • sync to display",uiState.marqueeSmoothing,
++                        PosterCardStyleRepository::setMarqueeSmoothing)
++                    PosterToggleRow("Dual subtitles • add Japanese or English above the main track",uiState.marqueeDual,
++                        PosterCardStyleRepository::setMarqueeDual)
++                    Text("Requires two embedded tracks. Choose English to add Japanese, or Japanese to add English.",
++                        style=MaterialTheme.typography.bodySmall)
+                     Text("Automatic trailer sources")
+                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                         listOf("Integrations first", "Direct only", "Auto").forEach { priority ->
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/streams/MarqueeFilters.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/streams/MarqueeFilters.kt
 new file mode 100644
 index 0000000..18e24a3
@@ -758,6 +1188,73 @@ index 63ae5f8..d5b8a22 100644
                      }
                  }
  
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerBridge.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerBridge.kt
+index 92ce116..51da295 100644
+--- a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerBridge.kt
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerBridge.kt
+@@ -126,6 +126,7 @@ internal object NativePlayerBridge {
+     external fun setMacosWindowFullscreen(windowViewPtr: Long, fullscreen: Boolean)
+ 
+     external fun setSubtitleVisible(handle: Long, visible: Boolean)
++    external fun marqueePlayback(handle: Long, night:Boolean, smooth:Boolean, secondary:Int)
+     external fun setSubtitleDelayMs(handle: Long, delayMs: Int)
+     external fun applySubtitleStyle(
+         handle: Long,
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt
+index 03f2a36..011b2cc 100644
+--- a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt
+@@ -417,6 +417,12 @@ internal class NativePlayerController(
+                     val accepted = synchronized(lifecycleLock) {
+                         if (!releaseRequested && terminalReleaseFailure == null && pendingSource === pending) {
+                             handle = created
++                            lastSecondary = -1
++                            val preferences = com.nuvio.app.core.ui.PosterCardStyleRepository.uiState.value
++                            dualCaptions = preferences.marqueeDual
++                            if (hasMarqueeBridge && (preferences.marqueeNight || preferences.marqueeSmoothing)) {
++                                NativePlayerBridge.marqueePlayback(created,preferences.marqueeNight,preferences.marqueeSmoothing,-2)
++                            }
+                             if (pending.disableAudio) {
+                                 runCatching { NativePlayerBridge.selectAudioTrack(created, -1) }
+                             }
+@@ -1186,11 +1192,27 @@ internal class NativePlayerController(
+         return mpvMediaInfo { name -> NativePlayerBridge.stringProperty(current, name).takeIf { it.isNotBlank() } }
+     }
+ 
++    private val hasMarqueeBridge get() = DesktopHostOs.current in setOf(DesktopHostOs.WINDOWS,DesktopHostOs.MACOS)
++    private var lastSecondary = -1
++    private var dualCaptions = false
++    private fun secondary(id:Int) {
++        val current = handle.takeIf { it != 0L } ?: return
++        if (!hasMarqueeBridge || !dualCaptions || lastSecondary == id) return
++        NativePlayerBridge.marqueePlayback(current,false,false,id)
++        lastSecondary = id
++    }
++
+     override fun getSubtitleTracks(): List<SubtitleTrack> {
+         val externalTrackIds = externalSubtitleTrackIds()
+-        return decodeTracks { NativePlayerBridge.subtitleTracksJson(it) }
++        val embedded = decodeTracks { NativePlayerBridge.subtitleTracksJson(it) }
+             .filterNot { it.id in externalTrackIds }
+-            .map { track ->
++        if (dualCaptions && hasMarqueeBridge) {
++            val primary = handle.takeIf { it != 0L }?.let { NativePlayerBridge.stringProperty(it,"sid") }
++            val language = embedded.firstOrNull { it.id == primary }?.language
++            secondary(com.nuvio.app.features.details.marqueeSecondTrack(language,
++                embedded.map { it.id to it.language }))
++        }
++        return embedded.map { track ->
+                 SubtitleTrack(
+                     index = track.index,
+                     id = track.id,
+@@ -1237,6 +1259,7 @@ internal class NativePlayerController(
+     }
+ 
+     override fun selectSubtitleTrack(index: Int) {
++        secondary(-1)
+         val current = handle.takeIf { it != 0L } ?: return
+         if (index < 0) {
+             log.d { "selectSubtitleTrack off handle=$current" }
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/streams/StreamFilterSettingsStorage.desktop.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/streams/StreamFilterSettingsStorage.desktop.kt
 new file mode 100644
 index 0000000..0bc1e3f
@@ -779,6 +1276,133 @@ index 0000000..0bc1e3f
 +
 +    actual fun savePayload(payload: String) {
 +        store.putString(ProfileScopedKey.of(payloadKey), payload)
++    }
++}
+diff --git a/composeApp/src/desktopMain/native/macos/player_bridge.mm b/composeApp/src/desktopMain/native/macos/player_bridge.mm
+index b03fd47..f1f5c38 100644
+--- a/composeApp/src/desktopMain/native/macos/player_bridge.mm
++++ b/composeApp/src/desktopMain/native/macos/player_bridge.mm
+@@ -169,6 +169,7 @@ static jstring javaStringFromNSString(JNIEnv *env, NSString *value) {
+ - (void)removeExternalSubtitles;
+ - (void)removeExternalSubtitlesAndSelect:(int)trackId;
+ - (void)setSubtitleDelayMs:(int)delayMs;
++- (void)marqueeNight:(BOOL)night smooth:(BOOL)smooth secondary:(int)secondary;
+ - (void)setSubtitleVisible:(BOOL)visible;
+ - (void)applySubtitleStyleWithTextColor:(NSString *)textColor
+                         backgroundColor:(NSString *)backgroundColor
+@@ -2620,7 +2621,21 @@ static void nuvioMpvWakeup(void *ctx) {
+     }
+ }
+ 
++- (void)marqueeNight:(BOOL)night smooth:(BOOL)smooth secondary:(int)secondary {
++    if (!_mpv) return;
++    if (night) [self setStringProperty:"af" value:@"lavfi=[acompressor=threshold=0.125:ratio=4:attack=15:release=250:makeup=1.6]"];
++    if (smooth) {
++        [self setStringProperty:"video-sync" value:@"display-resample"];
++        [self setStringProperty:"interpolation" value:@"yes"];
++    }
++    if (secondary >= -1) {
++        NSString *selection = secondary < 0 ? @"no" : [NSString stringWithFormat:@"%d",secondary];
++        [self setStringProperty:"secondary-sid" value:selection];
++    }
++}
++
+ - (void)setSubtitleVisible:(BOOL)visible {
++    if (_mpv) [self setStringProperty:"secondary-sub-visibility" value:visible ? @"yes" : @"no"];
+     if (!_mpv) return;
+     [self setStringProperty:"sub-visibility" value:visible ? @"yes" : @"no"];
+ }
+@@ -3936,6 +3951,16 @@ Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_setSubtitleVisible
+     });
+ }
+ 
++extern "C" JNIEXPORT void JNICALL
++Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_marqueePlayback(
++    JNIEnv *, jobject, jlong handle, jboolean night, jboolean smooth, jint secondary) {
++    if (handle == 0) return;
++    MpvWebPlayer *player = (__bridge MpvWebPlayer *)(void *)(intptr_t)handle;
++    runOnMainAsync(^{
++        [player marqueeNight:night == JNI_TRUE smooth:smooth == JNI_TRUE secondary:(int)secondary];
++    });
++}
++
+ extern "C" JNIEXPORT void JNICALL
+ Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_setSubtitleDelayMs(
+     JNIEnv * /* env */,
+diff --git a/composeApp/src/desktopMain/native/windows/player_bridge.cpp b/composeApp/src/desktopMain/native/windows/player_bridge.cpp
+index 153ddf9..5fbc418 100644
+--- a/composeApp/src/desktopMain/native/windows/player_bridge.cpp
++++ b/composeApp/src/desktopMain/native/windows/player_bridge.cpp
+@@ -1304,10 +1304,25 @@ public:
+         }
+     }
+ 
++    void marqueePlayback(bool night, bool smooth, int secondary) {
++        std::lock_guard<std::mutex> lock(mpvMutex);
++        if (!mpv) return;
++        if (night) mpvApi().setPropertyString(mpv,"af","lavfi=[acompressor=threshold=0.125:ratio=4:attack=15:release=250:makeup=1.6]");
++        if (smooth) {
++            mpvApi().setPropertyString(mpv,"video-sync","display-resample");
++            mpvApi().setPropertyString(mpv,"interpolation","yes");
++        }
++        if (secondary >= -1) {
++            const auto id = secondary < 0 ? std::string("no") : std::to_string(secondary);
++            mpvApi().setPropertyString(mpv,"secondary-sid",id.c_str());
++        }
++    }
++
+     void setSubtitleVisible(bool visible) {
+         std::lock_guard<std::mutex> lock(mpvMutex);
+         if (!mpv) return;
+         mpvApi().setPropertyString(mpv, "sub-visibility", visible ? "yes" : "no");
++        mpvApi().setPropertyString(mpv, "secondary-sub-visibility", visible ? "yes" : "no");
+     }
+ 
+     void setSubtitleDelayMs(int delayMs) {
+@@ -3202,6 +3217,13 @@ Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_setSubtitleVisible
+     if (player) player->setSubtitleVisible(visible == JNI_TRUE);
+ }
+ 
++extern "C" JNIEXPORT void JNICALL
++Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_marqueePlayback(
++    JNIEnv *, jobject, jlong handle, jboolean night, jboolean smooth, jint secondary) {
++    auto player = playerFromHandle(handle);
++    if (player) player->marqueePlayback(night == JNI_TRUE,smooth == JNI_TRUE,secondary);
++}
++
+ extern "C" JNIEXPORT void JNICALL
+ Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_setSubtitleDelayMs(JNIEnv *, jobject, jlong handle, jint delayMs) {
+     auto player = playerFromHandle(handle);
+diff --git a/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/home/MarqueeAnimeTest.kt b/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/home/MarqueeAnimeTest.kt
+new file mode 100644
+index 0000000..aefc5b1
+--- /dev/null
++++ b/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/home/MarqueeAnimeTest.kt
+@@ -0,0 +1,26 @@
++package com.nuvio.app.features.home
++
++import com.nuvio.app.features.details.*
++import kotlin.test.*
++
++class MarqueeAnimeTest {
++    @Test fun mixedCanonAndLaterSeasonsStayVisible() {
++        val markers=MarqueeFiller.parseAflHtml("""<div class="filler"><span class="Episodes">2-4</span></div>
++            <tr class="mixed"><td class="Number">3</td></tr>""")
++        assertEquals(setOf(2,4),markers.fillers)
++        assertEquals(setOf(3),markers.mixed)
++        val series=MetaDetails("1","series","Test",videos=(1..2).flatMap { season ->
++            (1..4).map { MetaVideo("$season:$it","Episode",season=season,episode=it) }
++        })
++        val hidden=MarqueeFiller.apply(series,markers,true)
++        assertEquals(listOf("1:1","1:3","2:1","2:2","2:3","2:4"),hidden.videos.map { it.id })
++        assertTrue(MarqueeFiller.apply(series,markers,true,1 to 2).videos.any { it.id=="1:2" })
++    }
++    @Test fun captions() {
++        val tracks = listOf("1" to "ja","2" to "eng","3" to "fr")
++        assertEquals(1,marqueeSecondTrack("en-US",tracks))
++        assertEquals(2,marqueeSecondTrack("jpn",tracks))
++        assertEquals(-1,marqueeSecondTrack("fr",tracks))
++        assertEquals(-1,marqueeSecondTrack("en",emptyList()))
 +    }
 +}
 diff --git a/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/home/MarqueeFilterTest.kt b/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/home/MarqueeFilterTest.kt
