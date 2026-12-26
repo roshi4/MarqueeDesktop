@@ -7,7 +7,7 @@ source = 'NuvioMedia/NuvioDesktop'
 base = '1d282e566d35438e20906bf5e71ac8cabef03797'
 head = os.environ['GITHUB_SHA']
 approval = os.getenv('APPROVE_RUN', '')
-patch = Path('marquee/v0.8.0.patch').resolve()
+patch = Path('marquee/v0.8.1.patch').resolve()
 
 def api(project, path):
     headers = {'Accept':'application/vnd.github+json','User-Agent':'Marquee-upstream'}
@@ -37,9 +37,9 @@ def select(rows):
 def next_version(rows):
     releases = [(tuple(map(int,r['tag_name'][1:].split('.'))),r) for r in rows if
                 not r['draft'] and not r['prerelease'] and re.fullmatch(r'v\d+\.\d+\.\d+',r['tag_name'])]
-    version,last = max(releases, key=lambda item:item[0],default=((0,8,0),{}))
+    version,last = max(releases, key=lambda item:item[0],default=((0,8,1),{}))
     match = re.search(r'^Nuvio commit: ([a-f0-9]{40})$',last.get('body') or '',re.M)
-    a,b,c = max(version,(0,8,0))
+    a,b,c = max(version,(0,8,1))
     return f'{a}.{b}.{c+1}',match[1] if match else base
 
 def main():
@@ -71,8 +71,8 @@ def main():
         markers = api(repo,f'actions/runs/{approval}/artifacts?per_page=100')['artifacts']
         if not any(a['name']==key and not a['expired'] for a in markers):
             sys.exit('Run is stale, expired, or has no matching tested candidate.')
-        if not any(r['tag_name']=='v0.8.0' and not r['draft'] for r in api(repo,'releases?per_page=100')):
-            sys.exit('Publish the 0.8.0 preview release first.')
+        if not any(r['tag_name']=='v0.8.1' and not r['draft'] for r in api(repo,'releases?per_page=100')):
+            sys.exit('Publish the 0.8.1 preview release first.')
     else:
         if os.environ['GITHUB_EVENT_NAME']=='schedule':
             markers = api(repo,'actions/artifacts?name='+key)['artifacts']
