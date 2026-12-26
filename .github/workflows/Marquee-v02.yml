@@ -7,11 +7,11 @@ on:
 permissions:
   contents: read
 env:
-  MARQUEE_VERSION: '0.9.1'
-  NUVIO_DESKTOP_VERSION_NAME: '0.9.1'
+  MARQUEE_VERSION: '0.9.2'
+  NUVIO_DESKTOP_VERSION_NAME: '0.9.2'
 jobs:
   portable:
-    if: github.event_name == 'workflow_dispatch' || github.event.before == 'ddf4d1b486de6c15d89703ef2db8db70db66e677'
+    if: github.event_name == 'workflow_dispatch' || github.event.before == 'a501125bf53cc1e1a0838f1e14431a521f5b8867'
     runs-on: windows-2022
     timeout-minutes: 90
     env:
@@ -125,7 +125,7 @@ jobs:
           retention-days: 7
 
   mac:
-    if: github.event_name == 'workflow_dispatch' || github.event.before == 'ddf4d1b486de6c15d89703ef2db8db70db66e677'
+    if: github.event_name == 'workflow_dispatch' || github.event.before == 'a501125bf53cc1e1a0838f1e14431a521f5b8867'
     runs-on: macos-26
     timeout-minutes: 75
     env:
@@ -275,7 +275,7 @@ jobs:
             # Never replace a previously published release with different bytes.
             echo "Release already exists. Checking exact asset digests."
           else
-            gh release create "$tag" "$win" "$mac" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Marquee $MARQUEE_VERSION" --notes "Prefer full trailers over teasers and clips. Skip identified behind-the-scenes videos, interviews and featurettes. Reset automatic matches while preserving local overrides. Existing profiles remain separate from the application. Source: versioned patch and build recipe in this repository (GPL-3.0). Mac package is ad-hoc signed, not notarized."
+            gh release create "$tag" "$win" "$mac" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Marquee $MARQUEE_VERSION" --notes "Fade the wide desktop detail overlay after three idle seconds during trailer playback. Move the pointer to restore controls. Toggle under Trailer discovery. Prefer full trailers over teasers and clips. Skip identified behind-the-scenes videos, interviews and featurettes. Reset automatic matches while preserving local overrides. Existing profiles remain separate from the application. Source: versioned patch and build recipe in this repository (GPL-3.0). Mac package is ad-hoc signed, not notarized."
           fi
           for asset in "$win" "$mac"; do
             expected="sha256:$(sha256sum "$asset" | cut -d' ' -f1)"
