@@ -7,11 +7,11 @@ on:
 permissions:
   contents: read
 env:
-  MARQUEE_VERSION: '0.9.2'
-  NUVIO_DESKTOP_VERSION_NAME: '0.9.2'
+  MARQUEE_VERSION: '0.9.3'
+  NUVIO_DESKTOP_VERSION_NAME: '0.9.3'
 jobs:
   portable:
-    if: github.event_name == 'workflow_dispatch' || github.event.before == 'a501125bf53cc1e1a0838f1e14431a521f5b8867'
+    if: github.event_name == 'workflow_dispatch' || github.event.before == '92fd91b4b89e2ae01ca2f5d1b9c19ae3649ed24b'
     runs-on: windows-2022
     timeout-minutes: 90
     env:
@@ -46,6 +46,30 @@ jobs:
           cp recipe/marquee/v"$MARQUEE_VERSION".patch marquee.patch
           git apply --check --ignore-space-change marquee.patch
           git apply --ignore-space-change marquee.patch
+      - name: Exercise Windows update helper with disposable app folders
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid().ToString())
+          $env:MARQUEE_UPDATE_ROOT = Join-Path $base 'current'
+          $env:MARQUEE_UPDATE_STAGE = Join-Path $base 'stage'
+          $env:MARQUEE_UPDATE_BACKUP = Join-Path $base 'backup'
+          $env:MARQUEE_UPDATE_ARCHIVE = Join-Path $base 'fixture.zip'
+          $env:MARQUEE_UPDATE_PID = '2147483646'
+          $env:MARQUEE_UPDATE_OLD = '0.9.2'
+          $env:MARQUEE_UPDATE_NEW = '0.9.3'
+          foreach ($folder in @($env:MARQUEE_UPDATE_ROOT,$env:MARQUEE_UPDATE_STAGE,$env:MARQUEE_UPDATE_BACKUP)) {
+            New-Item -ItemType Directory -Path $folder -Force | Out-Null
+          }
+          foreach ($folder in @($env:MARQUEE_UPDATE_ROOT,$env:MARQUEE_UPDATE_STAGE)) {
+            Copy-Item "$env:SystemRoot/System32/whoami.exe" "$folder/Nuvio.exe"
+            New-Item -ItemType Directory -Path "$folder/app","$folder/runtime" | Out-Null
+          }
+          '0.9.2' | Set-Content "$env:MARQUEE_UPDATE_ROOT/MARQUEE-VERSION.txt"
+          '0.9.3' | Set-Content "$env:MARQUEE_UPDATE_STAGE/MARQUEE-VERSION.txt"
+          & ./composeApp/src/desktopMain/resources/MarqueeUpdateWindows.ps1
+          if ((Get-Content "$env:MARQUEE_UPDATE_ROOT/MARQUEE-VERSION.txt") -ne '0.9.3') { throw 'Version swap failed' }
+          if ((Get-Content "$env:MARQUEE_UPDATE_BACKUP/MARQUEE-VERSION.txt") -ne '0.9.2') { throw 'Missing backup' }
       - name: Retrieve and verify Windows player
         shell: bash
         run: |
@@ -125,7 +149,7 @@ jobs:
           retention-days: 7
 
   mac:
-    if: github.event_name == 'workflow_dispatch' || github.event.before == 'a501125bf53cc1e1a0838f1e14431a521f5b8867'
+    if: github.event_name == 'workflow_dispatch' || github.event.before == '92fd91b4b89e2ae01ca2f5d1b9c19ae3649ed24b'
     runs-on: macos-26
     timeout-minutes: 75
     env:
@@ -275,7 +299,7 @@ jobs:
             # Never replace a previously published release with different bytes.
             echo "Release already exists. Checking exact asset digests."
           else
-            gh release create "$tag" "$win" "$mac" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Marquee $MARQUEE_VERSION" --notes "Fade the wide desktop detail overlay after three idle seconds during trailer playback. Move the pointer to restore controls. Toggle under Trailer discovery. Prefer full trailers over teasers and clips. Skip identified behind-the-scenes videos, interviews and featurettes. Reset automatic matches while preserving local overrides. Existing profiles remain separate from the application. Source: versioned patch and build recipe in this repository (GPL-3.0). Mac package is ad-hoc signed, not notarized."
+            gh release create "$tag" "$win" "$mac" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Marquee $MARQUEE_VERSION" --notes "See the running version in the title bar and About. Future updates have a verified Install and restart step with a version check after relaunch. Existing profiles remain separate from the application. Source: versioned patch and build recipe in this repository (GPL-3.0). Mac package is ad-hoc signed, not notarized."
           fi
           for asset in "$win" "$mac"; do
             expected="sha256:$(sha256sum "$asset" | cut -d' ' -f1)"
