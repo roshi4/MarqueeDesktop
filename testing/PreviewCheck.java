@@ -29,21 +29,42 @@ public class PreviewCheck {
         });
         require(hwnd!=0,"AWT child handle missing");
         Path dir=Files.createTempDirectory("preview-check");
-        Files.writeString(dir.resolve("index.html"),"""
-        <!doctype html><body style="background:#03565a;color:white;font:28px sans-serif">
-        <p>Marquee WebView2 test</p><output></output>
-        <script>
-        let time=0;
-        const send=s=>window.chrome.webview.postMessage(s);
-        send("playing");
-        setInterval(()=>{time+=100;document.querySelector("output").textContent=time;send("t"+time)},100);
-        </script></body>
-        """);
         var session=new MarqueeWebSession();
+        session.gain=40;
+        var page=java.util.Arrays.stream(MarqueeWebSession.class.getDeclaredMethods())
+                .filter(m->m.getName().startsWith("html") && m.getParameterCount()==4)
+                .findFirst().orElseThrow();
+        page.setAccessible(true);
+        String auto=(String)page.invoke(session,"abcdefghijk",0L,false,40);
+        String manual=(String)page.invoke(session,"abcdefghijk",0L,true,40);
+        require(auto.contains("controls:0") && manual.contains("controls:1"),"Incorrect controls");
+        int src=auto.indexOf("<script src=");
+        require(src>0,"Missing player script");
+        // Use the production player HTML and substitute a local fake player for YouTube.
+        Files.writeString(dir.resolve("index.html"),auto.substring(0,src)+"""
+        <script>
+        const YT={Player:class{
+            constructor(id,opts){this.opts=opts;this.start=performance.now()}
+            setVolume(n){this.volume=n}
+            unMute(){this.muted=false}
+            mute(){this.muted=true}
+            playVideo(){
+              if(this.volume!==40||this.opts.playerVars.controls!==0){send('error');return}
+              if(!this.muted){this.opts.events.onAutoplayBlocked({target:this});return}
+              this.opts.events.onPlaybackQualityChange({data:'hd1080'});
+              this.opts.events.onStateChange({data:1});
+            }
+            getPlayerState(){return 1}
+            getCurrentTime(){return (performance.now()-this.start)/1000}
+        }};
+        onYouTubeIframeAPIReady();
+        player.opts.events.onReady({target:player});
+        </script>
+        """);
         session.setSurface(canvas);
         var error=new AtomicReference<Throwable>();
         Thread worker=new Thread(()->{
-            try{NativePlayerBridge.INSTANCE.marqueeWeb(hwnd,dir.toString(),session,0);}
+            try{NativePlayerBridge.INSTANCE.marqueeWeb(hwnd,dir.toString(),session,40);}
             catch(Throwable t){error.set(t);}
         });
         worker.start();
@@ -52,6 +73,8 @@ public class PreviewCheck {
             if(error.get()!=null)throw new RuntimeException(error.get());
             System.out.println("WebView2 status="+session.status+" time="+session.position);
             require(session.status==1 && session.position>=500,"Test page failed to advance");
+            require(session.quality==1080 && session.audioBlocked,"Missing simulated quality or audio event");
+            System.out.println("PASS: packaged preview controls and simulated 1080p, audio blocking and muted retry");
             Robot robot=new Robot();
             Point p=canvas.getLocationOnScreen();
             int previous=session.position;
