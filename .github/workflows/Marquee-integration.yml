@@ -10,8 +10,8 @@ concurrency:
 permissions:
   contents: read
 env:
-  MARQUEE_VERSION: '0.10.0-preview.6'
-  NUVIO_DESKTOP_VERSION_NAME: '0.10.0-preview.6'
+  MARQUEE_VERSION: '0.10.0-preview.7'
+  NUVIO_DESKTOP_VERSION_NAME: '0.10.0-preview.7'
 jobs:
   portable:
     runs-on: windows-2022
