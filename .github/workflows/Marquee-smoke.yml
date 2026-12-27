@@ -1,0 +1,56 @@
+name: Marquee Windows runtime test
+on:
+  push:
+    branches: ['testing/windows-preview']
+    paths: ['.github/workflows/Marquee-smoke.yml', 'testing/PreviewCheck.java']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  runtime:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52062611391
+          name: Marquee-0.10.0-preview.5-Windows-x64
+          path: package
+      - name: Start packaged Marquee in a clean Windows profile
+        shell: pwsh
+        run: |
+          $exe = Get-Item 'package/Nuvio.exe'
+          $proc = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru
+          try {
+            for($i=0;$i -lt 60;$i++){
+              Start-Sleep -Seconds 1
+              $proc.Refresh()
+              if($proc.HasExited){throw "Early exit $($proc.ExitCode)"}
+              if($proc.MainWindowHandle -ne 0 -and $proc.Responding){break}
+            }
+            if(!$proc.MainWindowHandle){throw 'No app window'}
+            Start-Sleep 5
+            $proc.Refresh()
+            if($proc.HasExited -or !$proc.Responding){throw 'App stopped responding'}
+            Write-Host "PASS: window responding in session $($proc.SessionId)"
+          } finally {
+            if(!$proc.HasExited){Stop-Process -Id $proc.Id -Force}
+          }
+      - name: Exercise the packaged browser bridge with a local page
+        if: always() && hashFiles('package/app/*.jar') != ''
+        shell: pwsh
+        run: |
+          $classpath = "$pwd/package/app/*;$pwd/testing"
+          javac -proc:none -classpath $classpath testing/PreviewCheck.java
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          $opts = @('--enable-native-access=ALL-UNNAMED','--add-opens=java.desktop/java.awt=ALL-UNNAMED','--add-opens=java.desktop/sun.awt.windows=ALL-UNNAMED','--add-opens=java.desktop/sun.awt=ALL-UNNAMED')
+          java @opts "-Dcompose.application.resources.dir=$pwd/package/app/resources" -classpath $classpath PreviewCheck
