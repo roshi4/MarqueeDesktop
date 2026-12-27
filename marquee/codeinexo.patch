@@ -356,6 +356,28 @@ index 0000000..7c982cd
 +        id.toIntOrNull()?.takeIf { it > 0 && language(lang)==desired }
 +    } ?: -1
 +}
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsParser.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsParser.kt
+index 0df13a1..e91317c 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsParser.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsParser.kt
+@@ -380,6 +380,7 @@ internal object MetaDetailsParser {
+                 ?: return@mapNotNull trailer.directUrlTrailer()
+ 
+             val normalizedKey = key.trim()
++            if (com.nuvio.app.features.home.trailerMediaLink(normalizedKey) != null) return@mapNotNull null // handled by paired
+             if (normalizedKey.isEmpty()) return@mapNotNull null
+ 
+             MetaTrailer(
+@@ -409,6 +410,9 @@ internal object MetaDetailsParser {
+     private fun JsonObject.directUrlTrailer(): MetaTrailer? {
+         val url = string("url")?.trim()
+             ?.takeIf { it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true) }
++            ?: listOf("source", "key").firstNotNullOfOrNull {
++                com.nuvio.app.features.home.trailerMediaLink(string(it))
++            }
+             ?: return null
+         val name = listOf("title", "name", "description")
+             .firstNotNullOfOrNull { field -> string(field)?.trim()?.takeIf(String::isNotBlank) }
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
 index 9eb1384..0ccc07b 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
@@ -520,7 +542,7 @@ index 021b48f..ae187bd 100644
              val platformContext = coil3.compose.LocalPlatformContext.current
              val isLandscapeMode = posterCardStyle.catalogLandscapeModeEnabled
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeAlternates.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeAlternates.kt
-index 98de449..ef6148f 100644
+index 98de449..95a23e1 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeAlternates.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeAlternates.kt
 @@ -50,7 +50,8 @@ internal fun chooseMarqueeTrailer(options: List<MetaTrailer>, mode: String, expa
@@ -538,7 +560,7 @@ index 98de449..ef6148f 100644
          val mode: String = com.nuvio.app.core.ui.PosterCardStyleRepository.uiState.value.marqueeTrailerPriority,
          val attempted: MutableSet<String> = mutableSetOf(), var expanded: Boolean = false,
 -        var searched: Boolean = false, var selected: String = "", var confirmed: Boolean = false, val cycling: Boolean = false, var rememberMatch: Boolean = false)
-+        var searched: Boolean = false, var selected: String = "", var confirmed: Boolean = false, val cycling: Boolean = false, var web: TrailerPlaybackSource? = null, var webTried: Boolean = false)
++        var searched: Boolean = false, var selected: String = "", var confirmed: Boolean = false, val cycling: Boolean = false, var web: TrailerPlaybackSource? = null, var webTried: Boolean = false, var extraYouTube: Boolean = false)
      private val plans = mutableMapOf<TrailerPlaybackSource, Plan>()
  
      suspend fun first(item: MetaPreview, trailers: List<MetaTrailer>, load: (suspend () -> List<MetaTrailer>)? = null): TrailerPlaybackSource? {
@@ -567,19 +589,19 @@ index 98de449..ef6148f 100644
      suspend fun another(source: TrailerPlaybackSource): TrailerPlaybackSource? {
          val plan = plans[source] ?: return null
          if (plan.profile != ProfileRepository.activeProfileId) return null
-@@ -119,10 +113,23 @@ internal object MarqueeAlternates {
+@@ -119,20 +113,38 @@ internal object MarqueeAlternates {
          val plan = plans.remove(source) ?: return null
          if (plan.profile != ProfileRepository.activeProfileId) return null
          previewServices?.status(plan.profile,plan.item,"Playback failed; trying another source")
 -        previewServices?.failed(plan.profile, plan.item, plan.selected)
-+        if (plan.web == null) previewServices?.failed(plan.profile, plan.item, plan.selected)
++        if (plan.web == null || plan.selected.startsWith("http")) previewServices?.failed(plan.profile, plan.item, plan.selected)
          plan.confirmed = false
          com.nuvio.app.features.home.components.HomeHeroTrailerSources.invalidate(plan.item)
--        return resolve(plan)
 +        if (plan.webTried) return null
-+        return useWeb(plan) ?: resolve(plan)
-+    }
-+
+         return resolve(plan)
+     }
+ 
+-    private suspend fun resolve(plan: Plan): TrailerPlaybackSource? = withTimeoutOrNull(45_000L) {
 +    private fun useWeb(plan: Plan): TrailerPlaybackSource? {
 +        val source = plan.web ?: return null
 +        if (plan.webTried || plan.profile != ProfileRepository.activeProfileId ||
@@ -590,42 +612,74 @@ index 98de449..ef6148f 100644
 +        plans[source] = plan
 +        previewServices?.status(plan.profile,plan.item,"YouTube embedded player")
 +        return source
-     }
- 
-     private suspend fun resolve(plan: Plan): TrailerPlaybackSource? = withTimeoutOrNull(45_000L) {
-@@ -132,7 +139,7 @@ internal object MarqueeAlternates {
++    }
++
++    private suspend fun resolve(plan: Plan): TrailerPlaybackSource? =
++        nativeSource(plan) ?: useWeb(plan)
++
++    private suspend fun nativeSource(plan: Plan): TrailerPlaybackSource? = withTimeoutOrNull(45_000L) {
+         while (plan.attempted.size < 8 && plan.profile == ProfileRepository.activeProfileId) {
+             if (plan.mode != com.nuvio.app.core.ui.PosterCardStyleRepository.uiState.value.marqueeTrailerPriority) break
+-            val candidate = chooseMarqueeTrailer(plan.pending.filter {
++            val available = plan.pending.filter {
                  (it.url ?: it.key) !in plan.attempted &&
                      previewServices?.ignored(plan.profile, plan.item, it.url ?: it.key) != true
-             }, plan.mode, plan.expanded)
+-            }, plan.mode, plan.expanded)
 -            if (plan.expanded && !plan.searched && (candidate == null || plan.item.id.startsWith("srv1:") ||
-+            if (plan.expanded && !plan.searched && (candidate == null || (plan.mode == "Integrations first" && !candidate.isMarqueeDirect()) || plan.item.id.startsWith("srv1:") ||
++            }
++            val candidate = if (plan.web == null) chooseMarqueeTrailer(available, plan.mode, plan.expanded)
++                else beforeEmbeddedPlayer(available, plan.extraYouTube)
++            if (plan.expanded && !plan.searched && (candidate == null || plan.web != null || (plan.mode == "Integrations first" && !candidate.isMarqueeDirect()) || plan.item.id.startsWith("srv1:") ||
                  candidate.previewRank() < 3 || (candidate.previewHeight() ?: 0) in 1..719)) {
                  plan.searched = true
                  val extra = withTimeoutOrNull(3800L) {
-@@ -148,7 +155,7 @@ internal object MarqueeAlternates {
+@@ -148,7 +160,13 @@ internal object MarqueeAlternates {
                  continue
              }
              val direct = candidate.url?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
 -            plan.rememberMatch = !plan.cycling && candidate.previewRank() == 3
-+            plan.web = if (direct == null && !plan.webTried) com.nuvio.app.features.trailer.webTrailer(candidate.key) else null
++            val alternate = direct == null && plan.web != null
++            if (alternate) {
++                plan.extraYouTube = true
++                previewServices?.status(plan.profile,plan.item,"Trying another native trailer before the embedded player")
++            } else if (direct == null && !plan.webTried) {
++                plan.web = com.nuvio.app.features.trailer.webTrailer(candidate.key)
++            }
              plan.selected = candidate.url ?: candidate.key
              plan.attempted += plan.selected
              previewServices?.status(plan.profile,plan.item,
-@@ -158,10 +165,13 @@ internal object MarqueeAlternates {
+@@ -157,12 +175,14 @@ internal object MarqueeAlternates {
+             val source = if (direct != null) TrailerPlaybackSource(videoUrl = direct)
              else if (candidate.url == null && candidate.site.equals("YouTube", true)) {
                  try {
-                     withTimeoutOrNull(MarqueeExtractionTimeout) {
+-                    withTimeoutOrNull(MarqueeExtractionTimeout) {
 -                        TrailerPlaybackResolver.resolveFromYouTubeUrl(candidate.youtubePlaybackUrl())
++                    withTimeoutOrNull(if (alternate) 4500L else MarqueeExtractionTimeout) {
 +                        com.nuvio.app.features.trailer.resolveMarqueeYouTube(candidate.youtubePlaybackUrl()) { reason ->
 +                            previewServices?.status(plan.profile,plan.item,reason)
 +                        }
                      }
                  } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
              } else null
-+            if (source == null) useWeb(plan)?.let { return@withTimeoutOrNull it }
-             if (source == null) previewServices?.failed(plan.profile, plan.item, plan.selected)
+-            if (source == null) previewServices?.failed(plan.profile, plan.item, plan.selected)
++            if (source == null && plan.web == null) previewServices?.failed(plan.profile, plan.item, plan.selected)
              if (source != null && plan.profile == ProfileRepository.activeProfileId) {
                  previewServices?.status(plan.profile,plan.item,"Resolved " +
+                     (if (direct != null) "direct integration" else "YouTube") + " • " +
+@@ -175,3 +195,13 @@ internal object MarqueeAlternates {
+         null
+     }
+ }
++
++// Preserve the first embed while trying direct trailers and at most one other full trailer.
++internal fun beforeEmbeddedPlayer(options: List<MetaTrailer>, triedAlternate: Boolean): MetaTrailer? {
++    val direct = chooseMarqueeTrailer(options, "Direct only", true)
++    if (direct != null && direct.previewRank() >= 2) return direct
++    if (triedAlternate) return null
++    return chooseMarqueeTrailer(options, "Auto", true)?.takeIf {
++        !it.isMarqueeDirect() && it.previewRank() == 3 && it.key.matches(Regex("[a-zA-Z0-9_-]{11}"))
++    }
++}
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeContinuity.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeContinuity.kt
 index f97fb0a..ef694c3 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeContinuity.kt
@@ -648,6 +702,32 @@ index f97fb0a..ef694c3 100644
          entries[key] = now() to point
      }
      fun start(key: String, source: TrailerPlaybackSource): Long =
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeQuality.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeQuality.kt
+index 1bc2c70..3d41abe 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeQuality.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeQuality.kt
+@@ -27,3 +27,21 @@ internal fun MetaTrailer.previewHeight(): Int? {
+     return qualityHint(address.substringBefore('?').substringBefore('#')) ?: qualityHint(name)
+         ?: displayName?.let(::qualityHint)
+ }
++
++// Only interpret ambiguous add-on fields as media when the path identifies a video.
++internal fun trailerMediaLink(raw: String?): String? {
++    val link = raw?.trim() ?: return null
++    if (link.any { it.isWhitespace() || it == '\\' }) return null
++    val scheme = link.substringBefore("://").lowercase()
++    if (scheme != "https" && scheme != "http") return null
++    val rest = link.substringAfter("://", "")
++    val path = rest.substringBefore('?').substringBefore('#')
++    val authority = path.substringBefore('/')
++    if (authority.isBlank() || '@' in authority || '/' !in path) return null
++    val host = authority.substringBefore(':').lowercase().trimEnd('.')
++    if (host.isEmpty() || listOf("youtube.com","youtu.be","youtube-nocookie.com","googlevideo.com").any {
++        host == it || host.endsWith(".$it")
++    }) return null
++    if (path.substringAfterLast('.').lowercase() !in setOf("mp4","webm","mov","m3u8","m4v")) return null
++    return scheme + "://" + rest
++}
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeSequence.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeSequence.kt
 index 2cfdce8..4babda9 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeSequence.kt
@@ -2615,6 +2695,49 @@ index 277bda3..794601c 100644
                  item.name.take(70),JOptionPane.DEFAULT_OPTION,JOptionPane.PLAIN_MESSAGE,null,
                  arrayOf("Use local file","Keep a copy","Reset choice","Find online","Cancel"),"Use local file")
              if (action == 3) {
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/home/PreviewProviders.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/home/PreviewProviders.kt
+index 8d2b6fa..f910db9 100644
+--- a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/home/PreviewProviders.kt
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/home/PreviewProviders.kt
+@@ -33,6 +33,9 @@ internal fun previewJson(request: Request): JsonElement {
+ 
+ internal object PreviewProviders {
+     private val limit = Semaphore(3)
++    // A synchronous HTTP call may outlive the discovery deadline. Cancel queued
++    // work in finally and let in-flight requests finish under the HTTP call timeout.
++    private val requests = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+     private val misses = java.util.concurrent.ConcurrentHashMap<String,Long>()
+     private fun get(url:String, header:String?=null, value:String=""):JsonObject {
+         val request = Request.Builder().url(url)
+@@ -103,18 +106,24 @@ internal object PreviewProviders {
+     suspend fun discover(item:MetaPreview,p:Int,directOnly:Boolean,search:Boolean):List<MetaTrailer> = supervisorScope {
+         val key = "$p:$directOnly:$search:${item.stableKey()}"
+         if ((misses[key] ?: 0L)>System.currentTimeMillis() || p!=ProfileRepository.activeProfileId) return@supervisorScope emptyList()
+-        fun task(block:()->List<MetaTrailer>) = async(Dispatchers.IO) {
++        fun task(block:()->List<MetaTrailer>) = requests.async {
+             limit.withPermit {
+                 if (p!=ProfileRepository.activeProfileId) emptyList() else
+-                    try { block() } catch (cancel: CancellationException) { throw cancel } catch (_:Exception) { emptyList() }
++                    try { block() } catch (cancel: CancellationException) { throw cancel } catch (_:Exception) { null }
+             }
+         }
+         val tasks = listOf(task { PreviewServer.trailers(item,p) },
+             task { if (directOnly) emptyList() else tmdb(item) },
+             task { if (!search || directOnly) emptyList() else anime(item).second },
+             task { if (!search) emptyList() else safeName(item)?.let(::vimeo).orEmpty() })
+-        val result = tasks.awaitAll().flatten().distinctBy { it.url ?: it.key }
+-        if (result.isEmpty()) {
++        val complete = try {
++            withTimeoutOrNull(3300L) { tasks.awaitAll() }
++        } finally {
++            tasks.filterNot { it.isCompleted }.forEach { it.cancel() }
++        }
++        val rows = complete ?: tasks.filter { it.isCompleted && !it.isCancelled }.map { it.await() }
++        val result = rows.filterNotNull().flatten().distinctBy { it.url ?: it.key }
++        if (result.isEmpty() && complete != null && complete.none { it == null }) {
+             if (misses.size > 500) misses.clear()
+             misses[key] = System.currentTimeMillis()+900_000
+         }
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/AnimeShaderProvider.desktop.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/AnimeShaderProvider.desktop.kt
 new file mode 100644
 index 0000000..372d9ab
@@ -10674,13 +10797,29 @@ index 0000000..7db77a2
 +    }
 +}
 diff --git a/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/home/MarqueeQualityTest.kt b/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/home/MarqueeQualityTest.kt
-index 076d5c4..c08b3dd 100644
+index 076d5c4..bb93df8 100644
 --- a/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/home/MarqueeQualityTest.kt
 +++ b/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/home/MarqueeQualityTest.kt
-@@ -5,6 +5,14 @@ import com.nuvio.app.features.trailer.*
+@@ -5,6 +5,30 @@ import com.nuvio.app.features.trailer.*
  import kotlin.test.*
  
  class MarqueeQualityTest {
++    @Test fun acceptsSignedMediaPathsOnlyInAlternateFields() {
++        val media = "https://example.org/file.M3U8?sig=abc#h"
++        assertEquals(media,trailerMediaLink(media))
++        assertNull(trailerMediaLink("https://example.org/watch?url=demo.mp4"))
++        assertNull(trailerMediaLink("https://youtube.com/movie.mp4"))
++        assertNull(trailerMediaLink("file:///tmp/movie.mp4"))
++    }
++    @Test fun embeddedFallbackHasABoundedNativeDetour() {
++        val full = hd.copy(key="abcde123456")
++        val teaser = sd.copy(type="Teaser")
++        assertEquals(teaser,beforeEmbeddedPlayer(listOf(full,teaser),false))
++        assertEquals(full,beforeEmbeddedPlayer(listOf(full),false))
++        assertNull(beforeEmbeddedPlayer(listOf(full),true))
++        assertNull(beforeEmbeddedPlayer(listOf(sd.copy(name="Behind the scenes"),full.copy(type="Clip")),false))
++    }
++
 +    @Test fun onlyManualYouTubePlaybackHasTransportControls() {
 +        val session = com.nuvio.app.features.player.desktop.MarqueeWebSession()
 +        val preview = session.html("abcdefghijk", 9, false, 35)
@@ -10692,7 +10831,7 @@ index 076d5c4..c08b3dd 100644
      @Test fun matchesAliasesWithoutConfusingRemakes() {
          assertTrue(previewMatch("A-B!", listOf("Another","a b"), 2021, 2022))
          assertFalse(previewMatch("A B", listOf("AB"), 2021, 1990))
-@@ -26,7 +34,8 @@ class MarqueeQualityTest {
+@@ -26,7 +50,8 @@ class MarqueeQualityTest {
          assertEquals(480,sd.copy(size=null,url="https://example.org/file?height=480").previewHeight())
      }
      @Test fun higherQualityBeatsProviderButRespectsDirectOnly() {
@@ -10702,7 +10841,7 @@ index 076d5c4..c08b3dd 100644
          assertEquals(sd,chooseMarqueeTrailer(listOf(sd,hd),"Direct only",true))
          val uhd = sd.copy(size=null,url="https://example.org/clip-2160p.mp4")
          assertEquals(uhd,chooseMarqueeTrailer(listOf(sd,hd,uhd),"Auto",true))
-@@ -42,4 +51,23 @@ class MarqueeQualityTest {
+@@ -42,4 +67,23 @@ class MarqueeQualityTest {
          assertEquals(1080,marqueeStreamOrder(hls,listOf(stream(240)),listOf(stream(2160)),emptyList()).first().height)
          assertEquals(240,marqueeStreamOrder(null,listOf(stream(240)),emptyList(),emptyList()).single().height)
      }
