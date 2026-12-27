@@ -599,6 +599,31 @@ index f97fb0a..ef694c3 100644
          entries[key] = now() to point
      }
      fun start(key: String, source: TrailerPlaybackSource): Long =
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeSequence.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeSequence.kt
+index 2cfdce8..cea1d7d 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeSequence.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeSequence.kt
+@@ -41,12 +41,12 @@ internal class MarqueeSequence<T>(first: T) {
+     val tail: T get() = values.last()
+     val needsLookup: Boolean get() = !exhausted && index == values.lastIndex
+ 
+-    fun advance(candidate: T?): T {
++    fun advance(candidate: T?, wrap: Boolean = true): T {
+         if (needsLookup) {
+             if (candidate != null && candidate !in values) values.add(candidate)
+             else exhausted = true
+         }
+-        index = (index + 1) % count
++        if (wrap || index < values.lastIndex) index = (index + 1) % count
+         return current
+     }
+     fun previous(): T {
+@@ -54,3 +54,5 @@ internal class MarqueeSequence<T>(first: T) {
+         return current
+     }
+ }
++
++internal fun mayAdvancePreview(ready:Boolean, endedNormally:Boolean):Boolean = ready && endedNormally
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/PreviewServices.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/PreviewServices.kt
 index 7319c8a..787361e 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/PreviewServices.kt
@@ -855,6 +880,62 @@ index da6a096..0a0253f 100644
              if (trailerEnabled) {
                  HomePosterHoverTrailer(
                      title = hoverSession.item,
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverTrailer.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverTrailer.kt
+index 22b61a8..92929c7 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverTrailer.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverTrailer.kt
+@@ -34,6 +34,7 @@ internal fun HomePosterHoverTrailer(
+     isolated: Boolean = false,
+     onStarted: () -> Unit = {},
+ ) {
++    var completed by remember(playbackSource) { mutableStateOf(false) }
+     var trailerReady by remember(playbackSource?.videoUrl, playbackSource?.audioUrl) { mutableStateOf(false) }
+     var trailerFinished by remember(playbackSource?.videoUrl, playbackSource?.audioUrl) { mutableStateOf(false) }
+     var playerMounted by remember(playbackSource?.videoUrl, playbackSource?.audioUrl) {
+@@ -50,7 +51,7 @@ internal fun HomePosterHoverTrailer(
+             delay(HoverTrailerFadeDurationMillis.toLong())
+             playerMounted = false
+             while (MarqueeInput.pressed) delay(100L)
+-            if (cycle?.current == playbackSource) cycle?.next()
++            if (completed && cycle?.current == playbackSource) cycle?.next(automatic = true)
+             onFinished()
+         }
+     }
+@@ -72,10 +73,12 @@ internal fun HomePosterHoverTrailer(
+                 }
+             },
+             onEnded = {
++                completed = com.nuvio.app.features.home.mayAdvancePreview(trailerReady, !trailerFinished)
+                 trailerReady = false
+                 trailerFinished = true
+             },
+             onError = {
++                completed = false
+                 trailerReady = false
+                 trailerFinished = true
+             },
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/MarqueeClips.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/MarqueeClips.kt
+index bb2628c..ffcb9eb 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/MarqueeClips.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/MarqueeClips.kt
+@@ -22,7 +22,7 @@ internal class MarqueeClips(first: TrailerPlaybackSource) {
+     fun previous() {
+         if (!busy && hasHistory) current = sequence.previous()
+     }
+-    suspend fun next() {
++    suspend fun next(automatic: Boolean = false) {
+         if (busy || single) return
+         busy = true
+         try {
+@@ -31,7 +31,7 @@ internal class MarqueeClips(first: TrailerPlaybackSource) {
+                 catch (cancel: CancellationException) { throw cancel }
+                 catch (_: Exception) { null }
+             } else null
+-            current = sequence.advance(candidate)
++            current = sequence.advance(candidate, wrap = !automatic)
+             hasHistory = sequence.count > 1
+             single = !hasHistory && sequence.exhausted
+         } finally { busy = false }
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/MarqueeVolume.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/MarqueeVolume.kt
 index b2bdfba..76a9d0c 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/MarqueeVolume.kt
@@ -1930,6 +2011,34 @@ index 5a5eb00..7fb74a3 100644
          assertNotNull(memory.read("48"))
      }
      @Test fun reserveGemsBeforeBroadRowsAndRespectHistory() {
+diff --git a/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueeSequenceTest.kt b/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueeSequenceTest.kt
+index 58b0c7e..759131e 100644
+--- a/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueeSequenceTest.kt
++++ b/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueeSequenceTest.kt
+@@ -21,6 +21,23 @@ class MarqueeSequenceTest {
+         assertTrue(clips.exhausted)
+         assertFalse(clips.needsLookup)
+     }
++    @Test fun automaticPlaybackStopsAtTheTailButManualNavigationWraps() {
++        val clips = MarqueeSequence("one")
++        assertEquals("two",clips.advance("two",wrap=false))
++        assertEquals("two",clips.advance(null,wrap=false))
++        assertTrue(clips.exhausted)
++        repeat(10) { assertEquals("two",clips.advance(null,wrap=false)) }
++        assertEquals("one",clips.advance(null))
++        assertEquals("two",clips.advance(null,wrap=false))
++        assertEquals("two",clips.advance("one",wrap=false))
++    }
++    @Test fun failedAndNeverStartedPlayersCannotAutoAdvance() {
++        assertFalse(mayAdvancePreview(false,false))
++        assertFalse(mayAdvancePreview(true,false))
++        assertFalse(mayAdvancePreview(false,true))
++        assertTrue(mayAdvancePreview(true,true))
++    }
++
+     @Test fun independentTitles() {
+         val first = MarqueeSequence("a")
+         val other = MarqueeSequence("b")
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/Main.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/Main.kt
 index 57978d5..e41d128 100644
 --- a/composeApp/src/desktopMain/kotlin/com/nuvio/app/Main.kt
@@ -2327,10 +2436,10 @@ index 0000000..372d9ab
 +
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/MarqueeWebSession.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/MarqueeWebSession.kt
 new file mode 100644
-index 0000000..39f8acc
+index 0000000..b60d50f
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/MarqueeWebSession.kt
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,165 @@
 +package com.nuvio.app.features.player.desktop
 +
 +import androidx.compose.runtime.*
@@ -2438,12 +2547,22 @@ index 0000000..39f8acc
 +            LaunchedEffect(Unit) { onFailure() }
 +        } else {
 +            var visible by remember { mutableStateOf(false) }
++            // A clipped native child can briefly report zero area during a Compose layout.
++            // Mount once per source and never recreate its browser on a visibility bounce.
++            var mounted by remember { mutableStateOf(false) }
++            LaunchedEffect(visible) {
++                if (visible) mounted = true
++                else if (mounted) {
++                    delay(350)
++                    onFailure()
++                }
++            }
 +            Box(Modifier.align(if(wide) Alignment.CenterEnd else Alignment.Center).size(width,height)
 +                .onGloballyPositioned { coords ->
 +                    val bounds=coords.boundsInWindow()
 +                    visible = bounds.width*bounds.height > coords.size.width*coords.size.height*.5f
 +                }) {
-+                if (visible) {
++                if (mounted) {
 +                    val session = remember { MarqueeWebSession().also { it.gain = gain.coerceIn(0,100) } }
 +                    SideEffect { session.gain = gain.coerceIn(0,100) }
 +                    DisposableEffect(session) { onDispose { session.stopped=true } }
@@ -2471,13 +2590,13 @@ index 0000000..39f8acc
 +                            delay(100)
 +                            when(session.status){
 +                                -1 -> { onFailure();break }
-+                                1 -> {
++                                1 -> if (session.position > 0 || manual) {
 +                                    if(!started){started=true;onReady()}
 +                                    if(session.position>0)onProgress(session.position.toLong())
 +                                }
-+                                2 -> { if(!manual){onEnded();break} }
++                                2 -> { if(!manual){if(started) onEnded() else onFailure();break} }
 +                            }
-+                            if(!started && ++ticks > (if(manual) 300 else 125)){onFailure();break}
++                            if(!started && ++ticks > (if(manual) 300 else 200)){onFailure();break}
 +                        }
 +                        session.stopped=true
 +                    }
