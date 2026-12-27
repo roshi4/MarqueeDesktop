@@ -1,5 +1,5 @@
 diff --git a/MARQUEE.md b/MARQUEE.md
-index 46d0b3f..8c9489d 100644
+index 46d0b3f..c56b985 100644
 --- a/MARQUEE.md
 +++ b/MARQUEE.md
 @@ -27,9 +27,24 @@ In the Marquee section of poster settings, select Configure Marquee automatic up
@@ -12,7 +12,8 @@ index 46d0b3f..8c9489d 100644
  While previews are active, the desktop pointer fades with idle controls after 2.2 seconds. Movement, scrolling and clicks wake it. Cursor support depends on native custom cursor availability.
  
  ## 0.8.1
- Preview selection prefers the highest labelled resolution for full trailers across providers. Unknown resolution ranks below advertised HD and above SD. The integration preference breaks ties, and Direct only stays restricted to direct streams. Desktop stream selection compares progressive, HLS and supported separate audio/video candidates across clients. Adaptive streams may still vary with bandwidth. Only advertised formats can be selected. Higher-quality video can take longer to start and use more data.
+-Preview selection prefers the highest labelled resolution for full trailers across providers. Unknown resolution ranks below advertised HD and above SD. The integration preference breaks ties, and Direct only stays restricted to direct streams. Desktop stream selection compares progressive, HLS and supported separate audio/video candidates across clients. Adaptive streams may still vary with bandwidth. Only advertised formats can be selected. Higher-quality video can take longer to start and use more data.
++Preview selection prefers the highest labelled resolution for full trailers across providers. Unknown resolution ranks below advertised HD and above SD. Integrations first tries direct full trailers before YouTube. Direct only stays restricted to direct streams. Desktop stream selection compares progressive, HLS and supported separate audio/video candidates across clients. Adaptive streams may still vary with bandwidth. Only advertised formats can be selected. Higher-quality video can take longer to start and use more data.
 +
 +## CodeineXO integration preview
 +StreamFilterModels, StreamFilterSettingsRepository and the two StreamFilterSettingsStorage
@@ -427,7 +428,7 @@ index 021b48f..ae187bd 100644
              val platformContext = coil3.compose.LocalPlatformContext.current
              val isLandscapeMode = posterCardStyle.catalogLandscapeModeEnabled
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeAlternates.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeAlternates.kt
-index 98de449..7a604e1 100644
+index 98de449..ef6148f 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeAlternates.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeAlternates.kt
 @@ -50,7 +50,8 @@ internal fun chooseMarqueeTrailer(options: List<MetaTrailer>, mode: String, expa
@@ -462,16 +463,24 @@ index 98de449..7a604e1 100644
          val result = resolve(plan)
          if (result == null) previewServices?.status(plan.profile,item,"No playable trailer returned; check sources and network")
          return result
-@@ -104,7 +99,6 @@ internal object MarqueeAlternates {
+@@ -104,10 +99,9 @@ internal object MarqueeAlternates {
          if (plan.confirmed || plan.profile != ProfileRepository.activeProfileId) return
          plan.confirmed = true
          previewServices?.status(plan.profile,plan.item,"Playback confirmed")
 -        if (plan.rememberMatch) previewServices?.verified(plan.profile, plan.item, plan.selected, source)
      }
  
-     // Fork the lookup state so switching clips cannot consume a cached title's first preview.
-@@ -122,7 +116,20 @@ internal object MarqueeAlternates {
-         previewServices?.failed(plan.profile, plan.item, plan.selected)
+-    // Fork the lookup state so switching clips cannot consume a cached title's first preview.
++    // Keep the original preview available while switching clips.
+     suspend fun another(source: TrailerPlaybackSource): TrailerPlaybackSource? {
+         val plan = plans[source] ?: return null
+         if (plan.profile != ProfileRepository.activeProfileId) return null
+@@ -119,10 +113,23 @@ internal object MarqueeAlternates {
+         val plan = plans.remove(source) ?: return null
+         if (plan.profile != ProfileRepository.activeProfileId) return null
+         previewServices?.status(plan.profile,plan.item,"Playback failed; trying another source")
+-        previewServices?.failed(plan.profile, plan.item, plan.selected)
++        if (plan.web == null) previewServices?.failed(plan.profile, plan.item, plan.selected)
          plan.confirmed = false
          com.nuvio.app.features.home.components.HomeHeroTrailerSources.invalidate(plan.item)
 -        return resolve(plan)
@@ -497,19 +506,11 @@ index 98de449..7a604e1 100644
                      previewServices?.ignored(plan.profile, plan.item, it.url ?: it.key) != true
              }, plan.mode, plan.expanded)
 -            if (plan.expanded && !plan.searched && (candidate == null || plan.item.id.startsWith("srv1:") ||
-+            if (plan.expanded && !plan.searched && (plan.mode == "Integrations first" || candidate == null || plan.item.id.startsWith("srv1:") ||
++            if (plan.expanded && !plan.searched && (candidate == null || (plan.mode == "Integrations first" && !candidate.isMarqueeDirect()) || plan.item.id.startsWith("srv1:") ||
                  candidate.previewRank() < 3 || (candidate.previewHeight() ?: 0) in 1..719)) {
                  plan.searched = true
                  val extra = withTimeoutOrNull(3800L) {
-@@ -141,14 +148,14 @@ internal object MarqueeAlternates {
-                 plan.pending.addAll(extra.orEmpty())
-                 continue
-             }
--            if (candidate == null || (!plan.expanded && (candidate.previewHeight() ?: 0) < 2160)) {
-+            if (candidate == null || (!plan.expanded && (plan.mode == "Integrations first" || (candidate.previewHeight() ?: 0) < 2160))) {
-                 if (plan.expanded) break
-                 plan.expanded = true
-                 plan.pending.addAll(MetaDetailsRepository.marqueeAlternateTrailers(plan.item.type, plan.item.id))
+@@ -148,7 +155,7 @@ internal object MarqueeAlternates {
                  continue
              }
              val direct = candidate.url?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
@@ -1740,6 +1741,35 @@ index 63ae5f8..d5b8a22 100644
                      }
                  }
  
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/tmdb/TmdbMetadataService.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/tmdb/TmdbMetadataService.kt
+index a4c2065..726cfcd 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/tmdb/TmdbMetadataService.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/tmdb/TmdbMetadataService.kt
+@@ -49,7 +49,6 @@ object TmdbMetadataService {
+     private val episodeCache = mutableMapOf<String, Map<Pair<Int, Int>, TmdbEpisodeEnrichment>>()
+     private val moreLikeThisCache = mutableMapOf<String, List<MetaPreview>>()
+     private val collectionCache = mutableMapOf<String, Pair<String?, List<MetaPreview>>>()
+-    private val trailerCache = mutableMapOf<String, List<MetaTrailer>>()
+     private val personCache = mutableMapOf<String, PersonDetail>()
+     private val entityBrowseCache = mutableMapOf<String, TmdbEntityBrowseData>()
+     private val entityHeaderCache = mutableMapOf<String, TmdbEntityHeader>()
+@@ -1304,8 +1303,6 @@ object TmdbMetadataService {
+         mediaType: String,
+         language: String,
+     ): List<MetaTrailer> {
+-        val cacheKey = "$tmdbId:$mediaType:$language:trailers"
+-        trailerCache[cacheKey]?.let { return it }
+ 
+         val allVideos = mutableListOf<MetaTrailer>()
+ 
+@@ -1407,7 +1404,6 @@ object TmdbMetadataService {
+         )
+ 
+         val result = sortedCategories.flatMap { byCategory[it].orEmpty() }
+-        trailerCache[cacheKey] = result
+         return result
+     }
+ 
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/trailer/TrailerPlaybackSource.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/trailer/TrailerPlaybackSource.kt
 index f740673..0ffa428 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/trailer/TrailerPlaybackSource.kt
@@ -1771,7 +1801,7 @@ index f740673..0ffa428 100644
 +    return if (id.matches(Regex("[a-zA-Z0-9_-]{11}"))) TrailerPlaybackSource(WEB_PREFIX + id) else null
 +}
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/trailer/TrailerPlayer.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/trailer/TrailerPlayer.kt
-index 0ccebdd..c74a59f 100644
+index 0ccebdd..1e7817e 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/trailer/TrailerPlayer.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/trailer/TrailerPlayer.kt
 @@ -46,8 +46,17 @@ internal fun TrailerPlayer(
@@ -1786,7 +1816,7 @@ index 0ccebdd..c74a59f 100644
 +    val embed = source?.takeIf { it.videoUrl.startsWith(WEB_PREFIX) }
 +        ?: webFallback?.takeIf { source != null && state.error != null }
 +    if (embed != null && !isLoading && !failedEmbed && marqueeWebSurface != null) {
-+        marqueeWebSurface?.invoke(embed.videoUrl.removePrefix(WEB_PREFIX), modifier, false, 100, 0L, true, {}, {}, {}, { failedEmbed = true })
++        marqueeWebSurface?.invoke(embed.videoUrl.removePrefix(WEB_PREFIX), modifier, false, 100, 0L, true, WebEvents({}, {}, {}, { failedEmbed = true }))
 +        return
 +    }
 +    val error = if (failedEmbed) "YouTube embedded playback unavailable. Open on YouTube to continue." else errorMessage ?: state.error
@@ -1803,13 +1833,36 @@ index 0ccebdd..c74a59f 100644
                  if (onRetry != null) {
                      TextButton(onClick = onRetry) { Text(stringResource(Res.string.action_retry)) }
                  }
-@@ -159,3 +171,6 @@ private fun (() -> Unit)?.invokeIfPresent(): Boolean {
+@@ -159,3 +171,8 @@ private fun (() -> Unit)?.invokeIfPresent(): Boolean {
      this?.invoke() ?: return false
      return true
  }
 +
-+internal var marqueeWebSurface: (@Composable (String, Modifier, Boolean, Int, Long, Boolean,
-+    () -> Unit, (Long) -> Unit, () -> Unit, () -> Unit) -> Unit)? = null
++internal class WebEvents(val ready: () -> Unit, val progress: (Long) -> Unit,
++    val ended: () -> Unit, val failed: () -> Unit)
++
++internal var marqueeWebSurface: (@Composable (String, Modifier, Boolean, Int, Long, Boolean, WebEvents) -> Unit)? = null
+diff --git a/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueeContinuityTest.kt b/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueeContinuityTest.kt
+index 5a5eb00..7fb74a3 100644
+--- a/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueeContinuityTest.kt
++++ b/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueeContinuityTest.kt
+@@ -15,7 +15,7 @@ class MarqueeContinuityTest {
+         assertEquals(0L, memory.start("1:auto:movie:tt1", clip.copy(audioUrl="other")))
+         assertNull(memory.read("2:auto:movie:tt1"))
+         assertNull(memory.read("1:auto:series:tt1"))
+-        t = 600_000
++        t = 15_000
+         assertNull(memory.read("1:auto:movie:tt1"))
+     }
+     @Test fun staleEndCannotResetAnotherClip() {
+@@ -31,6 +31,7 @@ class MarqueeContinuityTest {
+         val memory = PreviewMemory { 0L }
+         repeat(49) { memory.save(it.toString(), PreviewPoint(clip, 100, true)) }
+         assertNull(memory.read("0"))
++        assertNull(memory.read("47"))
+         assertNotNull(memory.read("48"))
+     }
+     @Test fun reserveGemsBeforeBroadRowsAndRespectHistory() {
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/Main.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/Main.kt
 index 57978d5..e41d128 100644
 --- a/composeApp/src/desktopMain/kotlin/com/nuvio/app/Main.kt
@@ -2207,7 +2260,7 @@ index 0000000..372d9ab
 +
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/MarqueeWebSession.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/MarqueeWebSession.kt
 new file mode 100644
-index 0000000..a7d359a
+index 0000000..38cd6ff
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/MarqueeWebSession.kt
 @@ -0,0 +1,131 @@
@@ -2239,8 +2292,9 @@ index 0000000..a7d359a
 +                val folder = Files.createTempDirectory("MarqueePlayer")
 +                val page = folder.resolve("index.html")
 +                try {
-+                    Files.writeString(page,html(id,start.coerceAtLeast(0)/1000,manual))
-+                    if (!stopped) NativePlayerBridge.marqueeWeb(hwnd,folder.toString(),this)
++                    val initialGain = gain
++                    Files.writeString(page,html(id,start.coerceAtLeast(0)/1000,manual,initialGain))
++                    if (!stopped) NativePlayerBridge.marqueeWeb(hwnd,folder.toString(),this,initialGain)
 +                } finally {
 +                    Files.deleteIfExists(page)
 +                    Files.deleteIfExists(folder)
@@ -2249,7 +2303,7 @@ index 0000000..a7d359a
 +        }
 +    }
 +    // This temporary page contains only the player shell. No media is downloaded by Marquee.
-+    private fun html(id:String, seconds:Long, manual:Boolean) = """
++    private fun html(id:String, seconds:Long, manual:Boolean, gain:Int) = """
 +<!doctype html><meta name="referrer" content="strict-origin-when-cross-origin">
 +<style>body,html,#player{width:100%;height:100%;margin:0;background:black;overflow:hidden}</style>
 +<div id="player"></div><script>
@@ -2271,21 +2325,20 @@ index 0000000..a7d359a
 +}
 +
 +internal fun installMarqueeWebPlayer() {
-+    marqueeWebSurface = { id, modifier, muted, volume, start, manual, ready, progress, ended, failed ->
++    marqueeWebSurface = { id, modifier, muted, volume, start, manual, events ->
 +        key(id,manual) {
-+            MarqueeEmbed(id,modifier,if(muted) 0 else volume,start,manual,ready,progress,ended,failed)
++            MarqueeEmbed(id,modifier,if(muted) 0 else volume,start,manual,events)
 +        }
 +    }
 +    marqueeWebAvailable = true
 +}
 +
 +@Composable
-+private fun MarqueeEmbed(id:String,modifier:Modifier,gain:Int,start:Long,manual:Boolean,
-+    ready:()->Unit,progress:(Long)->Unit,ended:()->Unit,failed:()->Unit) {
-+    val onReady by rememberUpdatedState(ready)
-+    val onProgress by rememberUpdatedState(progress)
-+    val onEnded by rememberUpdatedState(ended)
-+    val onFailure by rememberUpdatedState(failed)
++private fun MarqueeEmbed(id:String,modifier:Modifier,gain:Int,start:Long,manual:Boolean,events:WebEvents) {
++    val onReady by rememberUpdatedState(events.ready)
++    val onProgress by rememberUpdatedState(events.progress)
++    val onEnded by rememberUpdatedState(events.ended)
++    val onFailure by rememberUpdatedState(events.failed)
 +    BoxWithConstraints(modifier) {
 +        val wide = !manual && maxWidth >= 760.dp
 +        val width = if(wide) maxWidth * .43f else maxWidth
@@ -2300,7 +2353,7 @@ index 0000000..a7d359a
 +                    visible = bounds.width*bounds.height > coords.size.width*coords.size.height*.5f
 +                }) {
 +                if (visible) {
-+                    val session = remember { MarqueeWebSession() }
++                    val session = remember { MarqueeWebSession().also { it.gain = gain.coerceIn(0,100) } }
 +                    SideEffect { session.gain = gain.coerceIn(0,100) }
 +                    DisposableEffect(session) { onDispose { session.stopped=true } }
 +                    SwingPanel(factory={
@@ -2343,7 +2396,7 @@ index 0000000..a7d359a
 +    }
 +}
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerBridge.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerBridge.kt
-index 92ce116..821ad2a 100644
+index 92ce116..3b70277 100644
 --- a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerBridge.kt
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerBridge.kt
 @@ -126,6 +126,9 @@ internal object NativePlayerBridge {
@@ -2351,7 +2404,7 @@ index 92ce116..821ad2a 100644
  
      external fun setSubtitleVisible(handle: Long, visible: Boolean)
 +    external fun marqueeShader(handle:Long,path:String)
-+    external fun marqueeWeb(parent: Long, folder: String, session: MarqueeWebSession)
++    external fun marqueeWeb(parent: Long, folder: String, session: MarqueeWebSession, initialGain: Int)
 +    external fun marqueePlayback(handle: Long, night:Boolean, smooth:Boolean, secondary:Int)
      external fun setSubtitleDelayMs(handle: Long, delayMs: Int)
      external fun applySubtitleStyle(
@@ -2543,7 +2596,7 @@ index b03fd47..6bedc84 100644
  Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_setSubtitleDelayMs(
      JNIEnv * /* env */,
 diff --git a/composeApp/src/desktopMain/native/windows/player_bridge.cpp b/composeApp/src/desktopMain/native/windows/player_bridge.cpp
-index 153ddf9..27ca794 100644
+index 153ddf9..917feb0 100644
 --- a/composeApp/src/desktopMain/native/windows/player_bridge.cpp
 +++ b/composeApp/src/desktopMain/native/windows/player_bridge.cpp
 @@ -3,6 +3,9 @@
@@ -3375,7 +3428,7 @@ index 153ddf9..27ca794 100644
 +}
 +extern "C" JNIEXPORT void JNICALL
 +Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_marqueeWeb(
-+    JNIEnv* env,jobject,jlong parent,jstring directory,jobject session) {
++    JNIEnv* env,jobject,jlong parent,jstring directory,jobject session,jint initialGain) {
 +    jclass cls=env->GetObjectClass(session);
 +    auto status=env->GetFieldID(cls,"status","I");
 +    auto gain=env->GetFieldID(cls,"gain","I");
@@ -3414,7 +3467,7 @@ index 153ddf9..27ca794 100644
 +                return S_OK;
 +            }).Get());
 +        if(FAILED(result))player->state=-1;
-+        int volume=-1;
++        int volume=initialGain;
 +        while(!env->GetBooleanField(session,stopped) && IsWindow(player->host)){
 +            MSG m{};
 +            while(PeekMessageW(&m,nullptr,0,0,PM_REMOVE)){
@@ -10345,7 +10398,7 @@ index 1007806..40165e3 100644
 -
 -private val PlaybackCacheTtl = 10.minutes
 diff --git a/composeApp/src/windowsDesktopMain/kotlin/com/nuvio/app/features/details/components/HeroTrailerPlayerSurface.desktop.kt b/composeApp/src/windowsDesktopMain/kotlin/com/nuvio/app/features/details/components/HeroTrailerPlayerSurface.desktop.kt
-index e218109..b1d8f5b 100644
+index e218109..702f326 100644
 --- a/composeApp/src/windowsDesktopMain/kotlin/com/nuvio/app/features/details/components/HeroTrailerPlayerSurface.desktop.kt
 +++ b/composeApp/src/windowsDesktopMain/kotlin/com/nuvio/app/features/details/components/HeroTrailerPlayerSurface.desktop.kt
 @@ -36,7 +36,11 @@ actual fun HeroTrailerPlayerSurface(
@@ -10356,7 +10409,7 @@ index e218109..b1d8f5b 100644
 +        if (video.startsWith(com.nuvio.app.features.trailer.WEB_PREFIX)) {
 +            if (active) com.nuvio.app.features.trailer.marqueeWebSurface?.invoke(
 +                video.removePrefix(com.nuvio.app.features.trailer.WEB_PREFIX), modifier, muted,
-+                com.nuvio.app.features.home.components.previewVolume(), resumeMs, false, onReady, progress, finish, fail)
++                com.nuvio.app.features.home.components.previewVolume(), resumeMs, false, com.nuvio.app.features.trailer.WebEvents(onReady, progress, finish, fail))
 +        } else WindowsMpvTrailerPlayerSession(
              sourceUrl = video,
              sourceAudioUrl = audio,
