@@ -281,7 +281,7 @@ index 0000000..7c982cd
 +    } ?: -1
 +}
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
-index 9eb1384..a00a59d 100644
+index 9eb1384..ac1fe35 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
 @@ -259,8 +259,8 @@ fun MetaDetailsScreen(
@@ -295,6 +295,82 @@ index 9eb1384..a00a59d 100644
      val metaScreenSettingsUiState by remember {
          MetaScreenSettingsRepository.ensureLoaded()
          MetaScreenSettingsRepository.uiState
+@@ -858,15 +858,18 @@ fun MetaDetailsScreen(
+                                 trailerRequestToken += 1
+                                 val currentRequestToken = trailerRequestToken
+                                 trailerScope.launch {
++                                    var failure: String? = null
+                                     val resolvedSource = runCatching {
+-                                        TrailerPlaybackResolver.resolveFromYouTubeUrl(youtubeUrl)
++                                        com.nuvio.app.features.trailer.resolveMarqueeYouTube(youtubeUrl) { reason ->
++                                            failure = reason
++                                        }
+                                     }.getOrNull()
+                                     if (currentRequestToken != trailerRequestToken) {
+                                         return@launch
+                                     }
+                                     trailerPlaybackSource = resolvedSource
+                                     trailerErrorMessage = if (resolvedSource == null) {
+-                                        getString(Res.string.trailer_no_playable_stream)
++                                        failure ?: getString(Res.string.trailer_no_playable_stream)
+                                     } else {
+                                         null
+                                     }
+@@ -1983,6 +1986,11 @@ fun MetaDetailsScreen(
+                                     trailerErrorMessage = null
+                                     selectedTrailer = null
+                                 },
++                                onOpenYouTube = selectedTrailer?.takeIf {
++                                    it.url == null && it.site.equals("YouTube",true) && it.key.matches(Regex("[a-zA-Z0-9_-]{11}"))
++                                }?.let { video ->
++                                    { runCatching { uriHandler.openUri(video.youtubePlaybackUrl()) }; Unit }
++                                },
+                                 onRetry = selectedTrailer?.let { trailer ->
+                                     { resolveTrailer(trailer) }
+                                 },
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/TrailerPlayerPopup.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/TrailerPlayerPopup.kt
+index 279cd73..71106b9 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/TrailerPlayerPopup.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/TrailerPlayerPopup.kt
+@@ -57,6 +57,7 @@ fun TrailerPlayerPopup(
+     errorMessage: String?,
+     onDismiss: () -> Unit,
+     onRetry: (() -> Unit)? = null,
++    onOpenYouTube: (() -> Unit)? = null,
+ ) {
+     if (!visible) return
+ 
+@@ -138,6 +139,7 @@ fun TrailerPlayerPopup(
+                 isLoading = isLoading,
+                 errorMessage = errorMessage,
+                 onRetry = onRetry,
++                onOpenYouTube = onOpenYouTube,
+                 modifier = Modifier.fillMaxSize(),
+                 title = headerSubtitle.ifBlank { headerType },
+                 onExitFullscreen = exitFullscreen,
+@@ -220,6 +222,7 @@ fun TrailerPlayerPopup(
+                 isLoading = isLoading,
+                 errorMessage = errorMessage,
+                 onRetry = onRetry,
++                onOpenYouTube = onOpenYouTube,
+                 modifier = Modifier
+                     .fillMaxWidth()
+                     .clip(RoundedCornerShape(18.dp))
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeAlternates.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeAlternates.kt
+index 98de449..1dd8241 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeAlternates.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeAlternates.kt
+@@ -158,7 +158,9 @@ internal object MarqueeAlternates {
+             else if (candidate.url == null && candidate.site.equals("YouTube", true)) {
+                 try {
+                     withTimeoutOrNull(MarqueeExtractionTimeout) {
+-                        TrailerPlaybackResolver.resolveFromYouTubeUrl(candidate.youtubePlaybackUrl())
++                        com.nuvio.app.features.trailer.resolveMarqueeYouTube(candidate.youtubePlaybackUrl()) { reason ->
++                            previewServices?.status(plan.profile,plan.item,reason)
++                        }
+                     }
+                 } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+             } else null
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeBackdrop.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeBackdrop.kt
 index 82af527..0af2aad 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeBackdrop.kt
@@ -1277,6 +1353,50 @@ index 63ae5f8..d5b8a22 100644
                      }
                  }
  
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/trailer/TrailerPlaybackSource.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/trailer/TrailerPlaybackSource.kt
+index f740673..c0116ba 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/trailer/TrailerPlaybackSource.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/trailer/TrailerPlaybackSource.kt
+@@ -4,3 +4,17 @@ data class TrailerPlaybackSource(
+     val videoUrl: String,
+     val audioUrl: String? = null,
+ )
++
++
++// Each request owns its diagnostic. Concurrent hovers cannot overwrite the popup.
++internal class MarqueeAttempt : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
++    companion object Key : kotlin.coroutines.CoroutineContext.Key<MarqueeAttempt>
++    var reason: String? = null
++}
++
++internal suspend fun resolveMarqueeYouTube(url: String, report: (String) -> Unit): TrailerPlaybackSource? {
++    val attempt = MarqueeAttempt()
++    val result = kotlinx.coroutines.withContext(attempt) { TrailerPlaybackResolver.resolveFromYouTubeUrl(url) }
++    if (result == null) report(attempt.reason ?: "YouTube did not return a playable stream.")
++    return result
++}
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/trailer/TrailerPlayer.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/trailer/TrailerPlayer.kt
+index 0ccebdd..2b2a9a3 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/trailer/TrailerPlayer.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/trailer/TrailerPlayer.kt
+@@ -46,6 +46,7 @@ internal fun TrailerPlayer(
+     onBack: (() -> Unit)? = null,
+     onToggleFullscreen: (() -> Unit)? = null,
+     onEscapeFullscreen: (() -> Unit)? = null,
++    onOpenYouTube: (() -> Unit)? = null,
+ ) {
+     val error = errorMessage ?: state.error
+     EnterImmersivePlayerMode(keepScreenAwake = error == null && state.playWhenReady && !state.snapshot.isEnded)
+@@ -81,6 +82,9 @@ internal fun TrailerPlayer(
+                     maxLines = 3,
+                     overflow = TextOverflow.Ellipsis,
+                 )
++                if (onOpenYouTube != null) {
++                    TextButton(onClick = onOpenYouTube) { Text("Open on YouTube") }
++                }
+                 if (onRetry != null) {
+                     TextButton(onClick = onRetry) { Text(stringResource(Res.string.action_retry)) }
+                 }
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/AnimeShaderProvider.desktop.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/AnimeShaderProvider.desktop.kt
 new file mode 100644
 index 0000000..372d9ab
@@ -1428,6 +1548,39 @@ index 0000000..0bc1e3f
 +        store.putString(ProfileScopedKey.of(payloadKey), payload)
 +    }
 +}
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/trailer/TrailerExtractionPlatform.desktop.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/trailer/TrailerExtractionPlatform.desktop.kt
+index c19f2ad..6e0a827 100644
+--- a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/trailer/TrailerExtractionPlatform.desktop.kt
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/trailer/TrailerExtractionPlatform.desktop.kt
+@@ -189,8 +189,6 @@ internal object TrailerExtractionPlatform {
+         diagnostic(
+             "selected mode=$mode video=[$videoSummary] audio=[${bestAudio.takeIf { useSeparatedStreams }.diagnosticSummary()}]",
+         )
+-        diagnostic("source videoUrl=$videoUrl")
+-        diagnostic("source audioUrl=${audioUrl ?: "none"}")
+         TrailerPlaybackSource(
+             videoUrl = videoUrl,
+             audioUrl = audioUrl,
+@@ -233,12 +231,16 @@ internal object TrailerExtractionPlatform {
+             return selected
+         }
+ 
+-        val result = CompletableDeferred<String>()
++        val result = CompletableDeferred<String?>()
++        // Previously a failed set of probes always waited out the full four seconds.
++        val remaining = java.util.concurrent.atomic.AtomicInteger(candidates.size)
+         val probeScope = CoroutineScope(Dispatchers.IO)
+         candidates.forEach { candidate ->
+             probeScope.launch {
+-                if (isUrlReachable(candidate)) {
+-                    result.complete(candidate)
++                try {
++                    if (isUrlReachable(candidate)) result.complete(candidate)
++                } finally {
++                    if (remaining.decrementAndGet() == 0) result.complete(null)
+                 }
+             }
+         }
 diff --git a/composeApp/src/desktopMain/native/macos/player_bridge.mm b/composeApp/src/desktopMain/native/macos/player_bridge.mm
 index b03fd47..6bedc84 100644
 --- a/composeApp/src/desktopMain/native/macos/player_bridge.mm
@@ -8825,4 +8978,205 @@ index 0000000..7db77a2
 +        assertEquals(3,result.hiddenCount)
 +        assertEquals(listOf(pending),result.groups)
 +    }
++}
+diff --git a/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/home/MarqueeQualityTest.kt b/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/home/MarqueeQualityTest.kt
+index 076d5c4..5f69a2d 100644
+--- a/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/home/MarqueeQualityTest.kt
++++ b/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/home/MarqueeQualityTest.kt
+@@ -42,4 +42,12 @@ class MarqueeQualityTest {
+         assertEquals(1080,marqueeStreamOrder(hls,listOf(stream(240)),listOf(stream(2160)),emptyList()).first().height)
+         assertEquals(240,marqueeStreamOrder(null,listOf(stream(240)),emptyList(),emptyList()).single().height)
+     }
++    @Test fun failedHighResolutionCanReachOtherTransportsEarly() {
++        val adaptive = listOf(stream(2160),stream(1440),stream(1080))
++        val hls = ManifestCandidate("master",0,"master","variant",720,1L)
++        val routes = marqueeStreamOrder(hls,listOf(stream(480)),adaptive,listOf(stream(0)))
++        assertEquals(listOf(2160,720,480,1440,1080),marqueeProbeOrder(routes).map { it.height })
++        assertEquals(routes.toSet(),marqueeProbeOrder(routes).toSet())
++        assertTrue(marqueeProbeOrder(emptyList()).isEmpty())
++    }
+ }
+diff --git a/composeApp/src/fullCommonMain/kotlin/com/nuvio/app/features/trailer/InAppYouTubeExtractor.kt b/composeApp/src/fullCommonMain/kotlin/com/nuvio/app/features/trailer/InAppYouTubeExtractor.kt
+index be829de..b96305c 100644
+--- a/composeApp/src/fullCommonMain/kotlin/com/nuvio/app/features/trailer/InAppYouTubeExtractor.kt
++++ b/composeApp/src/fullCommonMain/kotlin/com/nuvio/app/features/trailer/InAppYouTubeExtractor.kt
+@@ -2,6 +2,7 @@ package com.nuvio.app.features.trailer
+ 
+ import co.touchlab.kermit.Logger
+ import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.ensureActive
+ import kotlinx.coroutines.withContext
+ import kotlinx.coroutines.withTimeout
+ import kotlinx.serialization.json.Json
+@@ -17,8 +18,8 @@ private const val EXTRACTOR_TIMEOUT_MS = 30_000L
+ private const val PREFERRED_SEPARATE_CLIENT = "visionos"
+ 
+ private val VIDEO_ID_REGEX = Regex("^[a-zA-Z0-9_-]{11}$")
+-private val API_KEY_REGEX = Regex("\"INNERTUBE_API_KEY\":\"([^\"]+)\"")
+-private val VISITOR_DATA_REGEX = Regex("\"VISITOR_DATA\":\"([^\"]+)\"")
++private val API_KEY_REGEX = Regex("\"INNERTUBE_API_KEY\"\\s*:\\s*\"([^\"]+)\"")
++private val VISITOR_DATA_REGEX = Regex("\"VISITOR_DATA\"\\s*:\\s*\"([^\"]+)\"")
+ private val QUALITY_LABEL_REGEX = Regex("(\\d{2,4})p")
+ 
+ private data class YouTubeClient(
+@@ -146,6 +147,7 @@ class InAppYouTubeExtractor {
+         youtubeUrl: String,
+         singleUrl: Boolean,
+     ): TrailerPlaybackSource? = withContext(Dispatchers.Default) {
++        val attempt = kotlin.coroutines.coroutineContext[MarqueeAttempt]
+         if (youtubeUrl.isBlank()) {
+             TrailerExtractionPlatform.diagnostic("blocked stage=input reason=blank_url")
+             return@withContext null
+@@ -159,7 +161,11 @@ class InAppYouTubeExtractor {
+             TrailerExtractionPlatform.diagnostic(
+                 "blocked stage=extraction error=${it::class.simpleName} message=${it.message.orEmpty()}",
+             )
+-            log.w { "Trailer extractor failed for $youtubeUrl: ${it.message}" }
++            if (it is kotlinx.coroutines.TimeoutCancellationException) {
++                attempt?.reason = "YouTube timed out during " + (attempt?.reason ?: "stream lookup") + "."
++            } else if (it is kotlinx.coroutines.CancellationException) throw it
++            else if (attempt?.reason == "watch page") attempt.reason = "Could not connect to the YouTube watch page."
++            log.w { "Trailer lookup failed: ${it::class.simpleName}" }
+         }.getOrNull()
+     }
+ 
+@@ -167,6 +173,8 @@ class InAppYouTubeExtractor {
+         youtubeUrl: String,
+         singleUrl: Boolean,
+     ): TrailerPlaybackSource? {
++        val attempt = kotlin.coroutines.coroutineContext[MarqueeAttempt]
++        attempt?.reason = "Invalid YouTube video ID."
+         val videoId = extractVideoId(youtubeUrl)
+         if (videoId == null) {
+             TrailerExtractionPlatform.diagnostic("blocked stage=input reason=invalid_youtube_url")
+@@ -175,6 +183,7 @@ class InAppYouTubeExtractor {
+         TrailerExtractionPlatform.diagnostic("extract start videoId=$videoId")
+ 
+         val watchUrl = "https://www.youtube.com/watch?v=$videoId&hl=en"
++        attempt?.reason = "watch page"
+         val watchResponse = TrailerExtractionPlatform.performRequest(
+             url = watchUrl,
+             method = "GET",
+@@ -183,12 +192,14 @@ class InAppYouTubeExtractor {
+             timeoutMillis = TRAILER_REQUEST_TIMEOUT_MS,
+         )
+         if (!watchResponse.ok) {
++            attempt?.reason = "YouTube watch page returned HTTP ${watchResponse.status}."
+             throw IllegalStateException("Failed to fetch watch page (${watchResponse.status})")
+         }
+         TrailerExtractionPlatform.diagnostic(
+             "watch ok status=${watchResponse.status} bytes=${watchResponse.body.length}",
+         )
+ 
++        attempt?.reason = "YouTube player configuration was missing from the page."
+         val watchConfig = getWatchConfig(watchResponse.body)
+         val apiKey = watchConfig.apiKey
+             ?: throw IllegalStateException("Unable to extract INNERTUBE_API_KEY")
+@@ -198,7 +209,12 @@ class InAppYouTubeExtractor {
+         val adaptiveAudio = mutableListOf<StreamCandidate>()
+         val manifestUrls = mutableListOf<Triple<String, Int, String>>()
+ 
++        attempt?.reason = "player lookup"
++        val failures = mutableSetOf<String>()
+         for (client in CLIENTS) {
++            kotlinx.coroutines.currentCoroutineContext().let { context ->
++                context[kotlinx.coroutines.Job]?.ensureActive()
++            }
+             runCatching {
+                 val progressiveStart = progressive.size
+                 val videoStart = adaptiveVideo.size
+@@ -212,7 +228,15 @@ class InAppYouTubeExtractor {
+                 )
+ 
+                 val streamingData = playerResponse.objectValue("streamingData")
+-                    ?: throw IllegalStateException("missing streamingData")
++                    ?: run {
++                        val code = playerResponse.objectValue("playabilityStatus")?.stringValue("status")
++                        failures += when (code) {
++                            "LOGIN_REQUIRED", "AGE_CHECK_REQUIRED" -> "sign-in or age check required"
++                            "UNPLAYABLE", "ERROR", "CONTENT_CHECK_REQUIRED" -> "playback restricted or unavailable"
++                            else -> "no stream data"
++                        }
++                        return@runCatching
++                    }
+                 val hlsManifestUrl = streamingData.stringValue("hlsManifestUrl")
+                 if (!hlsManifestUrl.isNullOrBlank()) {
+                     manifestUrls += Triple(client.key, client.priority, hlsManifestUrl)
+@@ -309,6 +333,8 @@ class InAppYouTubeExtractor {
+                         "hls=${manifestUrls.size - manifestStart}",
+                 )
+             }.onFailure {
++                if (it is kotlinx.coroutines.CancellationException) throw it
++                failures += if (it is MarqueePlayerHttp) "HTTP ${it.code}" else "player request failed"
+                 TrailerExtractionPlatform.diagnostic(
+                     "blocked stage=client client=${client.key} error=${it::class.simpleName} " +
+                         "message=${it.message.orEmpty()}",
+@@ -317,10 +343,12 @@ class InAppYouTubeExtractor {
+         }
+ 
+         if (manifestUrls.isEmpty() && progressive.isEmpty() && adaptiveVideo.isEmpty() && adaptiveAudio.isEmpty()) {
++            attempt?.reason = "YouTube: " + failures.joinToString(", ").ifEmpty { "no compatible stream URLs" } + "."
+             TrailerExtractionPlatform.diagnostic("blocked stage=candidates reason=no_streams")
+             return null
+         }
+ 
++        attempt?.reason = "manifest lookup"
+         var bestManifest: ManifestCandidate? = null
+         for ((clientKey, priority, manifestUrl) in manifestUrls) {
+             runCatching {
+@@ -357,7 +385,9 @@ class InAppYouTubeExtractor {
+         if (com.nuvio.app.isDesktop) {
+             val tracks = sortCandidates(supportedAudio)
+             val routes = marqueeStreamOrder(bestManifest, sortCandidates(progressive), sortCandidates(supportedVideo), tracks)
+-            for (route in routes) {
++            attempt?.reason = "video and audio checks"
++            for (route in marqueeProbeOrder(routes)) {
++                kotlin.coroutines.coroutineContext.ensureActive()
+                 val result = TrailerExtractionPlatform.buildPlaybackSource(
+                     bestManifest = route.manifest,
+                     bestProgressive = route.combined,
+@@ -368,6 +398,8 @@ class InAppYouTubeExtractor {
+                 TrailerExtractionPlatform.diagnostic("Marquee selected preview height=${route.height}")
+                 return result
+             }
++            attempt?.reason = if (routes.isEmpty()) "YouTube returned no compatible audio/video pair."
++                else "YouTube listed streams but none passed the network playback checks."
+             return null
+         }
+         val bestVideo = pickBestForClient(
+@@ -417,6 +449,8 @@ class InAppYouTubeExtractor {
+     internal fun selectSingleUrlManifest(bestManifest: ManifestCandidate?): String? =
+         bestManifest?.manifestUrl?.takeIf { it.isNotBlank() }
+ 
++    private class MarqueePlayerHttp(val code: Int) : Exception("YouTube player HTTP $code")
++
+     private suspend fun fetchPlayerResponse(
+         apiKey: String,
+         videoId: String,
+@@ -454,8 +488,7 @@ class InAppYouTubeExtractor {
+         )
+ 
+         if (!response.ok) {
+-            val preview = response.body.take(200)
+-            throw IllegalStateException("player API ${client.key} failed (${response.status}): $preview")
++            throw MarqueePlayerHttp(response.status)
+         }
+ 
+         val parsed = JSON.parseToJsonElement(response.body)
+diff --git a/composeApp/src/fullCommonMain/kotlin/com/nuvio/app/features/trailer/MarqueeStreamOrder.kt b/composeApp/src/fullCommonMain/kotlin/com/nuvio/app/features/trailer/MarqueeStreamOrder.kt
+index e3beee1..b0e264f 100644
+--- a/composeApp/src/fullCommonMain/kotlin/com/nuvio/app/features/trailer/MarqueeStreamOrder.kt
++++ b/composeApp/src/fullCommonMain/kotlin/com/nuvio/app/features/trailer/MarqueeStreamOrder.kt
+@@ -27,3 +27,12 @@ internal fun marqueeStreamOrder(
+     if (manifest != null) routes += MarqueeRoute(manifest = manifest)
+     return routes.sortedByDescending { it.height }
+ }
++
++
++// After the highest-quality route, try a different delivery method before
++// spending the entire deadline checking near-identical adaptive encodes.
++internal fun marqueeProbeOrder(routes: List<MarqueeRoute>): List<MarqueeRoute> {
++    val best = routes.firstOrNull() ?: return emptyList()
++    val firstOfEach = routes.distinctBy { (it.manifest != null) to (it.video != null) }
++    return listOf(best) + firstOfEach.drop(1) + routes.filterNot { it in firstOfEach }
 +}
