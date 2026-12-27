@@ -312,7 +312,7 @@ index 0000000..7c982cd
 +    } ?: -1
 +}
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
-index 9eb1384..70b863d 100644
+index 9eb1384..dd5700f 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
 @@ -259,8 +259,8 @@ fun MetaDetailsScreen(
@@ -358,6 +358,15 @@ index 9eb1384..70b863d 100644
                                      } else {
                                          null
                                      }
+@@ -1325,7 +1328,7 @@ fun MetaDetailsScreen(
+                     Box(
+                         modifier = Modifier
+                             .fillMaxSize()
+-                            .then(if (useDesktopDetailLayout) Modifier.detailActivity(overlay) else Modifier)
++                            .then(if (useDesktopDetailLayout) Modifier.detailActivity(overlay, heroTrailerSourceUrl?.startsWith(com.nuvio.app.features.trailer.WEB_PREFIX) == true) else Modifier)
+                             .detailsContentReveal(metaScreenSettingsUiState.posterTransitionEnabled),
+                     ) {
+                         CompositionLocalProvider(com.nuvio.app.features.home.components.LocalPreviewTitle provides previewTitle) {
 @@ -1983,6 +1986,13 @@ fun MetaDetailsScreen(
                                      trailerErrorMessage = null
                                      selectedTrailer = null
@@ -372,6 +381,40 @@ index 9eb1384..70b863d 100644
                                  onRetry = selectedTrailer?.let { trailer ->
                                      { resolveTrailer(trailer) }
                                  },
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DesktopDetailHero.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DesktopDetailHero.kt
+index 0c75548..4603ba8 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DesktopDetailHero.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DesktopDetailHero.kt
+@@ -223,17 +223,20 @@ fun DesktopDetailBackdrop(
+ 
+         PreviewCrossfade(imageUrl, meta.poster, backdropModifier, !heroTrailerReady)
+         if (heroTrailerSourceUrl != null) {
++            androidx.compose.runtime.CompositionLocalProvider(LocalDetailWebExpanded provides hideDetails) {
+             HeroTrailerPlayerSurface(
+                 sourceUrl = heroTrailerSourceUrl,
+                 sourceAudioUrl = heroTrailerSourceAudioUrl,
+                 playWhenReady = heroTrailerPlayWhenReady,
+                 muted = heroTrailerMuted,
+                 fillFrame = true,
+-                modifier = backdropModifier.graphicsLayer { alpha = trailerAlpha },
++                modifier = (if (heroTrailerSourceUrl.startsWith(com.nuvio.app.features.trailer.WEB_PREFIX))
++                    Modifier.fillMaxSize() else backdropModifier).graphicsLayer { alpha = trailerAlpha },
+                 onReady = onHeroTrailerReady,
+                 onEnded = onHeroTrailerEnded,
+                 onError = onHeroTrailerError,
+             )
++            }
+         }
+ 
+         if (cinematic) return@BoxWithConstraints
+@@ -564,3 +567,7 @@ private fun DesktopHeroMetaRow(meta: MetaDetails, showOverallRatings: Boolean) {
+         }
+     }
+ }
++
++
++// Null identifies a non-detail player. Only the detail hero follows metadata visibility.
++internal val LocalDetailWebExpanded = androidx.compose.runtime.compositionLocalOf<Boolean?> { null }
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/TrailerPlayerPopup.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/TrailerPlayerPopup.kt
 index 279cd73..84b81fc 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/TrailerPlayerPopup.kt
@@ -812,6 +855,30 @@ index da6a096..0a0253f 100644
              if (trailerEnabled) {
                  HomePosterHoverTrailer(
                      title = hoverSession.item,
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/MarqueeVolume.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/MarqueeVolume.kt
+index b2bdfba..76a9d0c 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/MarqueeVolume.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/MarqueeVolume.kt
+@@ -207,8 +207,8 @@ internal fun rememberDetailOverlay(source: String?, playing: Boolean): DetailOve
+ 
+ // Observe the entire page, including the back button and the scrollbar. The first
+ // click while hidden restores the controls without activating an invisible button.
+-internal fun Modifier.detailActivity(overlay: DetailOverlay): Modifier =
+-    onPreviewKeyEvent { overlay.wake(); false }.pointerInput(overlay) {
++internal fun Modifier.detailActivity(overlay: DetailOverlay, nativeWeb: Boolean = false): Modifier =
++    onPreviewKeyEvent { overlay.wake(); false }.pointerInput(overlay, nativeWeb) {
+         try {
+             awaitPointerEventScope {
+                 while (true) {
+@@ -217,7 +217,7 @@ internal fun Modifier.detailActivity(overlay: DetailOverlay): Modifier =
+                     if (press && overlay.idle) event.changes.forEach { it.consume() }
+                     overlay.held = event.changes.any { it.pressed } && event.type != PointerEventType.Exit
+                     if (press || event.type == PointerEventType.Release || event.type == PointerEventType.Scroll ||
+-                        event.type == PointerEventType.Enter ||
++                        (!nativeWeb && event.type == PointerEventType.Enter) ||
+                         (event.type == PointerEventType.Move && event.changes.any { it.position != it.previousPosition })) {
+                         overlay.wake()
+                     }
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/AnimeUpscalerMode.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/AnimeUpscalerMode.kt
 new file mode 100644
 index 0000000..71f8608
@@ -2260,10 +2327,10 @@ index 0000000..372d9ab
 +
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/MarqueeWebSession.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/MarqueeWebSession.kt
 new file mode 100644
-index 0000000..38cd6ff
+index 0000000..39f8acc
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/MarqueeWebSession.kt
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,155 @@
 +package com.nuvio.app.features.player.desktop
 +
 +import androidx.compose.runtime.*
@@ -2339,10 +2406,34 @@ index 0000000..38cd6ff
 +    val onProgress by rememberUpdatedState(events.progress)
 +    val onEnded by rememberUpdatedState(events.ended)
 +    val onFailure by rememberUpdatedState(events.failed)
++    val detail = com.nuvio.app.features.details.components.LocalDetailWebExpanded.current
++    val expansion by androidx.compose.animation.core.animateFloatAsState(
++        targetValue = if (detail == true) 1f else 0f,
++        animationSpec = androidx.compose.animation.core.tween(if (detail == true) 380 else 150),
++        label = "Marquee detail player bounds"
++    )
++    // A native WebView receives pointer events before Compose. Observe movement
++    // independently so an expanded player never traps the details controls.
++    if (detail != null && !manual) {
++        LaunchedEffect(id) {
++            var last = runCatching { java.awt.MouseInfo.getPointerInfo()?.location }.getOrNull()
++            while (true) {
++                delay(90)
++                val point = runCatching { java.awt.MouseInfo.getPointerInfo()?.location }.getOrNull()
++                if (point != null && last != null && point != last) {
++                    com.nuvio.app.features.home.components.MarqueeInput.activity.tryEmit(Unit)
++                }
++                last = point
++            }
++        }
++    }
 +    BoxWithConstraints(modifier) {
 +        val wide = !manual && maxWidth >= 760.dp
-+        val width = if(wide) maxWidth * .43f else maxWidth
-+        val height = minOf(maxHeight, maxOf(200.dp,width*9f/16f))
++        val compactWidth = if (wide) maxWidth * .43f else maxWidth
++        val compactHeight = minOf(maxHeight, maxOf(200.dp,compactWidth*9f/16f))
++        // Resize the existing HWND. Keeping the session and its key stable avoids a second navigation.
++        val width = compactWidth + (maxWidth - compactWidth) * expansion
++        val height = compactHeight + (maxHeight - compactHeight) * expansion
 +        if (width < 200.dp || height < 200.dp) {
 +            LaunchedEffect(Unit) { onFailure() }
 +        } else {
