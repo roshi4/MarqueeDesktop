@@ -600,7 +600,7 @@ index f97fb0a..ef694c3 100644
      }
      fun start(key: String, source: TrailerPlaybackSource): Long =
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeSequence.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeSequence.kt
-index 2cfdce8..cea1d7d 100644
+index 2cfdce8..4babda9 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeSequence.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/MarqueeSequence.kt
 @@ -41,12 +41,12 @@ internal class MarqueeSequence<T>(first: T) {
@@ -618,12 +618,33 @@ index 2cfdce8..cea1d7d 100644
          return current
      }
      fun previous(): T {
-@@ -54,3 +54,5 @@ internal class MarqueeSequence<T>(first: T) {
+@@ -54,3 +54,26 @@ internal class MarqueeSequence<T>(first: T) {
          return current
      }
  }
 +
 +internal fun mayAdvancePreview(ready:Boolean, endedNormally:Boolean):Boolean = ready && endedNormally
++
++// Compose can lose hover when the pointer crosses into a native browser child.
++internal fun retainNativeHover(owns: Boolean, overChild: Boolean, last: Long?, now: Long?) =
++    owns && (overChild || (last != null && last == now))
++
++// Last line of defence against repeated browser remounts for a single preview.
++// Store timestamps only, never stream URLs, browser state or media.
++internal class PreviewOpenGuard {
++    private var lastTitle: String? = null
++    private val starts = mutableListOf<Long>()
++    fun allow(title:String, now:Long):Boolean {
++        if (lastTitle != title) {
++            starts.clear()
++            lastTitle = title
++        }
++        starts.removeAll { now-it >= 12_000L }
++        if (starts.size >= 2) return false
++        starts.add(now)
++        return true
++    }
++}
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/PreviewServices.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/PreviewServices.kt
 index 7319c8a..787361e 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/PreviewServices.kt
@@ -684,7 +705,7 @@ index 82af527..0af2aad 100644
  
  @Composable
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeHeroSection.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeHeroSection.kt
-index 2c08d0c..04e5c46 100644
+index 2c08d0c..eba6f7b 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeHeroSection.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeHeroSection.kt
 @@ -404,7 +404,6 @@ private fun HomeHeroTrailerLayer(
@@ -764,7 +785,15 @@ index 2c08d0c..04e5c46 100644
          return resolved
      }
  
-@@ -847,10 +820,10 @@ private fun DesktopHomeHeroFrame(
+@@ -840,6 +813,7 @@ private fun DesktopHomeHeroFrame(
+                     listOf(Color(0xFF10111B), Color(0xFF372039), Color(0xFF172941))
+                 )))
+             }
++            androidx.compose.runtime.CompositionLocalProvider(LocalHomeBanner provides true) {
+             if (bannerHover != null) {
+                 key(bannerHover) {
+                     val artwork = bannerHover.item.banner ?: bannerHover.item.landscapePoster ?: bannerHover.item.poster
+@@ -847,10 +821,10 @@ private fun DesktopHomeHeroFrame(
                          if (!artwork.isNullOrBlank()) {
                              AsyncImage(
                                  model = artwork, contentDescription = null,
@@ -777,6 +806,32 @@ index 2c08d0c..04e5c46 100644
                          HomePosterHoverTrailer(
                              title = bannerHover.item,
                              playbackSource = bannerHover.source,
+@@ -870,6 +844,7 @@ private fun DesktopHomeHeroFrame(
+                 onPhaseChange = onTrailerPhaseChange,
+                 onPlayingChange = { heroTrailerPlaying = it },
+             )
++            }
+         }
+ 
+         if (!cinematic) {
+@@ -905,7 +880,9 @@ private fun DesktopHomeHeroFrame(
+                         end = space.s32,
+                         bottom = layout.contentVerticalPadding,
+                     )
+-                    .fillMaxWidth(layout.contentWidthFraction)
++                    .fillMaxWidth(if (com.nuvio.app.isWindows && (bannerHover?.source ?: heroTrailerPlaying?.current)
++                        ?.videoUrl?.startsWith(com.nuvio.app.features.trailer.WEB_PREFIX) == true)
++                        minOf(layout.contentWidthFraction, .49f) else layout.contentWidthFraction)
+                     .widthIn(max = layout.contentMaxWidth),
+                 contentAlignment = Alignment.BottomStart,
+             ) {
+@@ -1569,3 +1546,6 @@ private fun resolveHeroTargetPage(
+         else -> currentPage
+     }
+ }
++
++
++internal val LocalHomeBanner = androidx.compose.runtime.compositionLocalOf { false }
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterCard.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterCard.kt
 index cac48fa..391942c 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterCard.kt
@@ -826,10 +881,10 @@ index cac48fa..391942c 100644
              basePosterWidthDp = desktopCatalogShelfPosterBaseWidthDp(posterCardStyle.widthDp),
              shape = if (isLandscapeMode) NuvioPosterShape.Landscape else item.posterShape.toNuvioPosterShape(),
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverPreview.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverPreview.kt
-index da6a096..84193b4 100644
+index da6a096..e9c3792 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverPreview.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverPreview.kt
-@@ -156,8 +156,15 @@ internal fun HomePosterHoverPreview(
+@@ -156,8 +156,18 @@ internal fun HomePosterHoverPreview(
      }
  
      val hoverState = LocalMarqueeHover.current
@@ -837,7 +892,10 @@ index da6a096..84193b4 100644
 +    var stableFocus by remember { mutableStateOf(focused) }
 +    LaunchedEffect(focused, popupMounted) {
 +        // Attaching a heavyweight Windows child can generate transient focus loss.
-+        if (!focused && popupMounted && com.nuvio.app.isWindows) delay(750L)
++        if (!focused && popupMounted && com.nuvio.app.isWindows) {
++            delay(750L)
++            while (MarqueeInput.overVideo(HomeHeroTrailerSources.key(item))) delay(100L)
++        }
 +        stableFocus = focused
 +    }
      val allowed = LocalScreenActive.current && (!anchorHovered && !popupMounted || hoverState?.scrolling != true) &&
@@ -846,7 +904,16 @@ index da6a096..84193b4 100644
      LaunchedEffect(allowed) {
          if (!allowed) {
              popupMounted = false
-@@ -241,7 +248,19 @@ private fun HomePosterHoverPreviewActiveHost(
+@@ -224,7 +234,7 @@ private fun HomePosterHoverPreviewActiveHost(
+     val coordinator = LocalMarqueeHover.current
+     val mode = rememberPosterCardStyleUiState().marqueePreviewMode
+     val placement = previewPlacement(mode, coordinator?.visible == true)
+-    val session = remember(item.type, item.id, placement, trailerSoundEnabled) {
++    val session = remember(item.type, item.id, placement) {
+         HoverSession(item, placement.banner, trailerSoundEnabled)
+     }
+     val previewHovered = popupHovered || (popupMounted && MarqueeInput.pressed &&
+@@ -241,7 +251,19 @@ private fun HomePosterHoverPreviewActiveHost(
          )
      }
  
@@ -866,17 +933,24 @@ index da6a096..84193b4 100644
          anchorHovered,
          previewHovered,
          openDelayMillis,
-@@ -262,6 +281,9 @@ private fun HomePosterHoverPreviewActiveHost(
+@@ -262,6 +284,16 @@ private fun HomePosterHoverPreviewActiveHost(
              previewVisible = true
          } else if (popupMounted) {
              delay(HoverPreviewCloseDelayMillis)
 +            val beforeExit = pointer[0]
-+            while (beforeExit != null && coordinator?.active === session &&
-+                MarqueeInput.screenPointer() == beforeExit) delay(80L)
++            val titleKey = HomeHeroTrailerSources.key(item)
++            var leftTicks = 0
++            while (coordinator?.active === session) {
++                val inside = MarqueeInput.overVideo(titleKey)
++                if (com.nuvio.app.features.home.retainNativeHover(true, inside, beforeExit, MarqueeInput.screenPointer())) {
++                    leftTicks = 0
++                } else if (++leftTicks >= 2) break
++                delay(60L)
++            }
              previewVisible = false
              delay(HoverPreviewExitDurationMillis.toLong())
              onPopupMountedChange(false)
-@@ -286,32 +308,17 @@ private fun HomePosterHoverPreviewActiveHost(
+@@ -286,32 +318,17 @@ private fun HomePosterHoverPreviewActiveHost(
          }
      }
      val owns = requested && (coordinator == null || coordinator.active === session)
@@ -911,7 +985,7 @@ index da6a096..84193b4 100644
      LaunchedEffect(popupMounted, item.type, item.id) {
          if (popupMounted) {
              previewIsSaved = LibraryRepository.isSaved(item.id, item.type)
-@@ -504,13 +511,13 @@ private fun HomePosterPreviewCard(
+@@ -504,13 +521,13 @@ private fun HomePosterPreviewCard(
                  NuvioAsyncImage(
                      model = artworkUrl,
                      contentDescription = item.name,
@@ -994,18 +1068,21 @@ index bb2628c..ffcb9eb 100644
              single = !hasHistory && sequence.exhausted
          } finally { busy = false }
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/MarqueeVolume.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/MarqueeVolume.kt
-index b2bdfba..0e7b378 100644
+index b2bdfba..cbe7304 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/MarqueeVolume.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/MarqueeVolume.kt
-@@ -40,6 +40,7 @@ import com.nuvio.app.features.profiles.ProfileRepository
+@@ -40,6 +40,10 @@ import com.nuvio.app.features.profiles.ProfileRepository
  // Pointer observation never consumes a press needed by the slider or its buttons.
  internal object MarqueeInput {
      val previewOwners = mutableStateListOf<Any>()
++    // UI-thread only. A disposed player must not unregister its replacement.
++    var nativeOwner: Any? = null
++    var overVideo: (String) -> Boolean = { false }
 +    var screenPointer: () -> Long? = { null }
      var cursorFrames: () -> List<PointerIcon> = { emptyList() }
      val activity = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
      var owner by mutableStateOf<Any?>(null)
-@@ -207,8 +208,8 @@ internal fun rememberDetailOverlay(source: String?, playing: Boolean): DetailOve
+@@ -207,8 +211,8 @@ internal fun rememberDetailOverlay(source: String?, playing: Boolean): DetailOve
  
  // Observe the entire page, including the back button and the scrollbar. The first
  // click while hidden restores the controls without activating an invisible button.
@@ -1016,7 +1093,7 @@ index b2bdfba..0e7b378 100644
          try {
              awaitPointerEventScope {
                  while (true) {
-@@ -217,7 +218,7 @@ internal fun Modifier.detailActivity(overlay: DetailOverlay): Modifier =
+@@ -217,7 +221,7 @@ internal fun Modifier.detailActivity(overlay: DetailOverlay): Modifier =
                      if (press && overlay.idle) event.changes.forEach { it.consume() }
                      overlay.held = event.changes.any { it.pressed } && event.type != PointerEventType.Exit
                      if (press || event.type == PointerEventType.Release || event.type == PointerEventType.Scroll ||
@@ -2077,10 +2154,10 @@ index 5a5eb00..7fb74a3 100644
      }
      @Test fun reserveGemsBeforeBroadRowsAndRespectHistory() {
 diff --git a/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueeSequenceTest.kt b/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueeSequenceTest.kt
-index 58b0c7e..759131e 100644
+index 58b0c7e..8667738 100644
 --- a/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueeSequenceTest.kt
 +++ b/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueeSequenceTest.kt
-@@ -21,6 +21,23 @@ class MarqueeSequenceTest {
+@@ -21,6 +21,40 @@ class MarqueeSequenceTest {
          assertTrue(clips.exhausted)
          assertFalse(clips.needsLookup)
      }
@@ -2101,6 +2178,23 @@ index 58b0c7e..759131e 100644
 +        assertTrue(mayAdvancePreview(true,true))
 +    }
 +
++    @Test fun nativeVideoCountsAsHoverAcrossMouseMovement() {
++        assertTrue(retainNativeHover(true,true,10,21))
++        assertTrue(retainNativeHover(true,true,null,null))
++        assertTrue(retainNativeHover(true,false,10,10))
++        assertFalse(retainNativeHover(true,false,10,21))
++        assertFalse(retainNativeHover(false,true,10,10))
++        assertFalse(retainNativeHover(true,false,null,null))
++    }
++    @Test fun repeatedHomeMountsAreBoundedWithoutBlockingAnotherTitle() {
++        val guard=PreviewOpenGuard()
++        assertTrue(guard.allow("A",0))
++        assertTrue(guard.allow("A",4000))
++        for (t in listOf(5000L,8000L,9000L,11000L)) assertFalse(guard.allow("A",t))
++        assertTrue(guard.allow("A",12000))
++        assertTrue(guard.allow("B",12001))
++        assertTrue(guard.allow("A",12002))
++    }
      @Test fun independentTitles() {
          val first = MarqueeSequence("a")
          val other = MarqueeSequence("b")
@@ -2501,13 +2595,16 @@ index 0000000..372d9ab
 +
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/MarqueeWebSession.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/MarqueeWebSession.kt
 new file mode 100644
-index 0000000..abd3239
+index 0000000..d81c5d2
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/MarqueeWebSession.kt
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,243 @@
 +package com.nuvio.app.features.player.desktop
 +
 +import androidx.compose.runtime.*
++import com.nuvio.app.features.home.components.MarqueeInput
++import com.nuvio.app.features.home.components.LocalPreviewTitle
++import com.nuvio.app.features.home.components.LocalHomeBanner
 +import androidx.compose.foundation.layout.*
 +import androidx.compose.ui.Alignment
 +import androidx.compose.ui.Modifier
@@ -2521,7 +2618,20 @@ index 0000000..abd3239
 +import java.nio.file.Files
 +import javax.swing.JPanel
 +
++private val homeStarts = com.nuvio.app.features.home.PreviewOpenGuard()
++private var nextWebNumber = 0
++
 +internal class MarqueeWebSession {
++    val number = ++nextWebNumber
++    var surface:Canvas? = null
++    fun containsPointer():Boolean = runCatching {
++        val canvas = surface ?: return false
++        if (!canvas.isShowing) return false
++        val p = java.awt.MouseInfo.getPointerInfo()?.location ?: return false
++        val origin = canvas.locationOnScreen
++        canvas.contains(p.x-origin.x,p.y-origin.y)
++    }.getOrDefault(false)
++
 +    @Volatile @JvmField var gain = 0
 +    @Volatile @JvmField var status = 0
 +    @Volatile @JvmField var position = 0
@@ -2586,9 +2696,27 @@ index 0000000..abd3239
 +    val onEnded by rememberUpdatedState(events.ended)
 +    val onFailure by rememberUpdatedState(events.failed)
 +    val detail = com.nuvio.app.features.details.components.LocalDetailWebExpanded.current
++    val titleKey = LocalPreviewTitle.current
++    val banner = LocalHomeBanner.current
++    val autoHome = !manual && detail == null && titleKey != null
++    var playing by remember { mutableStateOf(false) }
++    var expandBanner by remember { mutableStateOf(false) }
++    LaunchedEffect(banner,playing) {
++        if (banner && playing) {
++            var point = MarqueeInput.screenPointer()
++            var idle = 0
++            while (true) {
++                delay(100)
++                val current = MarqueeInput.screenPointer()
++                idle = if (point != current || MarqueeInput.pressed) 0 else idle+1
++                point = current
++                expandBanner = idle >= 30
++            }
++        } else expandBanner = false
++    }
 +    val expansion by androidx.compose.animation.core.animateFloatAsState(
-+        targetValue = if (detail == true) 1f else 0f,
-+        animationSpec = androidx.compose.animation.core.tween(if (detail == true) 380 else 150),
++        targetValue = if (detail == true || expandBanner) 1f else 0f,
++        animationSpec = androidx.compose.animation.core.tween(if (detail == true || expandBanner) 380 else 150),
 +        label = "Marquee detail player bounds"
 +    )
 +    // A native WebView receives pointer events before Compose. Observe movement
@@ -2607,7 +2735,7 @@ index 0000000..abd3239
 +        }
 +    }
 +    BoxWithConstraints(modifier) {
-+        val wide = !manual && maxWidth >= 760.dp
++        val wide = !manual && (banner || detail != null) && maxWidth >= 760.dp
 +        val compactWidth = if (wide) maxWidth * .43f else maxWidth
 +        val compactHeight = minOf(maxHeight, maxOf(200.dp,compactWidth*9f/16f))
 +        // Resize the existing HWND. Keeping the session and its key stable avoids a second navigation.
@@ -2644,10 +2772,29 @@ index 0000000..abd3239
 +                if (mounted) {
 +                    val session = remember { MarqueeWebSession().also { it.gain = gain.coerceIn(0,100) } }
 +                    SideEffect { session.gain = gain.coerceIn(0,100) }
++                    val permitted = remember(session) {
++                        !autoHome || homeStarts.allow("$titleKey:$id",System.nanoTime()/1_000_000L)
++                    }
++                    if (!permitted) {
++                        LaunchedEffect(session) {
++                            report("Rapid reopens stopped; showing artwork")
++                            onFailure()
++                        }
++                        return@Box
++                    }
 +                    DisposableEffect(session) {
-+                        report(if(manual) "Opening selected trailer" else if(detail==null) "Opening home preview" else "Opening detail trailer")
++                        if (autoHome) {
++                            MarqueeInput.nativeOwner = session
++                            MarqueeInput.overVideo = { key -> key == titleKey && session.containsPointer() }
++                        }
++                        val area = when { manual -> "selected"; detail != null -> "detail"; banner -> "banner"; else -> "card" }
++                        report("Opening $area player #${session.number}")
 +                        onDispose {
-+                            if (!session.stopped && session.position == 0) report("Closed before first frame")
++                            if (MarqueeInput.nativeOwner === session) {
++                                MarqueeInput.nativeOwner = null
++                                MarqueeInput.overVideo = { false }
++                            }
++                            report("Closed $area #${session.number} at ${session.position} ms")
 +                            session.stopped=true
 +                        }
 +                    }
@@ -2666,6 +2813,7 @@ index 0000000..abd3239
 +                            }
 +                            override fun removeNotify(){ session.stopped=true; super.removeNotify() }
 +                        }
++                        session.surface = canvas
 +                        JPanel(java.awt.BorderLayout()).apply { add(canvas,java.awt.BorderLayout.CENTER) }
 +                    },modifier=Modifier.fillMaxSize())
 +                    LaunchedEffect(session) {
@@ -2676,7 +2824,7 @@ index 0000000..abd3239
 +                            when(session.status){
 +                                -1 -> { report("Player initialization or embed failed");onFailure();break }
 +                                1 -> if (session.position > 0 || manual) {
-+                                    if(!started){started=true;report("Playback started");onReady()}
++                                    if(!started){started=true;playing=true;report("Playback started #${session.number}");onReady()}
 +                                    if(session.position>0)onProgress(session.position.toLong())
 +                                }
 +                                2 -> { if(!manual){if(started) onEnded() else onFailure();break} }
