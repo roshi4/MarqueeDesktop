@@ -22,8 +22,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 52066445850
-          name: Marquee-0.10.0-preview.6-Windows-x64
+          run-id: 52078885418
+          name: Marquee-0.10.0-preview.7-Windows-x64
           path: package
       - name: Start packaged Marquee in a clean Windows profile
         shell: pwsh
