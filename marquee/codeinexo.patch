@@ -826,10 +826,57 @@ index cac48fa..391942c 100644
              basePosterWidthDp = desktopCatalogShelfPosterBaseWidthDp(posterCardStyle.widthDp),
              shape = if (isLandscapeMode) NuvioPosterShape.Landscape else item.posterShape.toNuvioPosterShape(),
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverPreview.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverPreview.kt
-index da6a096..0a0253f 100644
+index da6a096..84193b4 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverPreview.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverPreview.kt
-@@ -286,32 +286,17 @@ private fun HomePosterHoverPreviewActiveHost(
+@@ -156,8 +156,15 @@ internal fun HomePosterHoverPreview(
+     }
+ 
+     val hoverState = LocalMarqueeHover.current
++    val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
++    var stableFocus by remember { mutableStateOf(focused) }
++    LaunchedEffect(focused, popupMounted) {
++        // Attaching a heavyweight Windows child can generate transient focus loss.
++        if (!focused && popupMounted && com.nuvio.app.isWindows) delay(750L)
++        stableFocus = focused
++    }
+     val allowed = LocalScreenActive.current && (!anchorHovered && !popupMounted || hoverState?.scrolling != true) &&
+-        androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
++        (focused || (popupMounted && stableFocus))
+     LaunchedEffect(allowed) {
+         if (!allowed) {
+             popupMounted = false
+@@ -241,7 +248,19 @@ private fun HomePosterHoverPreviewActiveHost(
+         )
+     }
+ 
++    // Ignore synthetic exits while a Windows child is being attached. Actual pointer
++    // movement, another title taking ownership, scrolling or navigation still closes it.
++    val pointer = remember(session) { arrayOfNulls<Long>(1) }
++    LaunchedEffect(session, popupMounted, anchorHovered, previewHovered) {
++        if (popupMounted && (anchorHovered || previewHovered) && com.nuvio.app.isWindows) {
++            while (true) {
++                pointer[0] = MarqueeInput.screenPointer()
++                delay(80L)
++            }
++        }
++    }
+     LaunchedEffect(
++        session,
+         anchorHovered,
+         previewHovered,
+         openDelayMillis,
+@@ -262,6 +281,9 @@ private fun HomePosterHoverPreviewActiveHost(
+             previewVisible = true
+         } else if (popupMounted) {
+             delay(HoverPreviewCloseDelayMillis)
++            val beforeExit = pointer[0]
++            while (beforeExit != null && coordinator?.active === session &&
++                MarqueeInput.screenPointer() == beforeExit) delay(80L)
+             previewVisible = false
+             delay(HoverPreviewExitDurationMillis.toLong())
+             onPopupMountedChange(false)
+@@ -286,32 +308,17 @@ private fun HomePosterHoverPreviewActiveHost(
          }
      }
      val owns = requested && (coordinator == null || coordinator.active === session)
@@ -864,7 +911,7 @@ index da6a096..0a0253f 100644
      LaunchedEffect(popupMounted, item.type, item.id) {
          if (popupMounted) {
              previewIsSaved = LibraryRepository.isSaved(item.id, item.type)
-@@ -504,13 +489,13 @@ private fun HomePosterPreviewCard(
+@@ -504,13 +511,13 @@ private fun HomePosterPreviewCard(
                  NuvioAsyncImage(
                      model = artworkUrl,
                      contentDescription = item.name,
@@ -881,7 +928,7 @@ index da6a096..0a0253f 100644
                  HomePosterHoverTrailer(
                      title = hoverSession.item,
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverTrailer.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverTrailer.kt
-index 22b61a8..92929c7 100644
+index 22b61a8..3bb8589 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverTrailer.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomePosterHoverTrailer.kt
 @@ -34,6 +34,7 @@ internal fun HomePosterHoverTrailer(
@@ -901,7 +948,17 @@ index 22b61a8..92929c7 100644
              onFinished()
          }
      }
-@@ -72,10 +73,12 @@ internal fun HomePosterHoverTrailer(
+@@ -64,7 +65,8 @@ internal fun HomePosterHoverTrailer(
+             muted = !soundEnabled,
+             startPositionMillis = 0L,
+             fillFrame = true,
+-            modifier = modifier.graphicsLayer { alpha = trailerAlpha },
++            modifier = if (source.videoUrl.startsWith(com.nuvio.app.features.trailer.WEB_PREFIX))
++                modifier else modifier.graphicsLayer { alpha = trailerAlpha },
+             onReady = {
+                 if (!trailerFinished) {
+                     trailerReady = true
+@@ -72,10 +74,12 @@ internal fun HomePosterHoverTrailer(
                  }
              },
              onEnded = {
@@ -937,10 +994,18 @@ index bb2628c..ffcb9eb 100644
              single = !hasHistory && sequence.exhausted
          } finally { busy = false }
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/MarqueeVolume.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/MarqueeVolume.kt
-index b2bdfba..76a9d0c 100644
+index b2bdfba..0e7b378 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/MarqueeVolume.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/MarqueeVolume.kt
-@@ -207,8 +207,8 @@ internal fun rememberDetailOverlay(source: String?, playing: Boolean): DetailOve
+@@ -40,6 +40,7 @@ import com.nuvio.app.features.profiles.ProfileRepository
+ // Pointer observation never consumes a press needed by the slider or its buttons.
+ internal object MarqueeInput {
+     val previewOwners = mutableStateListOf<Any>()
++    var screenPointer: () -> Long? = { null }
+     var cursorFrames: () -> List<PointerIcon> = { emptyList() }
+     val activity = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+     var owner by mutableStateOf<Any?>(null)
+@@ -207,8 +208,8 @@ internal fun rememberDetailOverlay(source: String?, playing: Boolean): DetailOve
  
  // Observe the entire page, including the back button and the scrollbar. The first
  // click while hidden restores the controls without activating an invisible button.
@@ -951,7 +1016,7 @@ index b2bdfba..76a9d0c 100644
          try {
              awaitPointerEventScope {
                  while (true) {
-@@ -217,7 +217,7 @@ internal fun Modifier.detailActivity(overlay: DetailOverlay): Modifier =
+@@ -217,7 +218,7 @@ internal fun Modifier.detailActivity(overlay: DetailOverlay): Modifier =
                      if (press && overlay.idle) event.changes.forEach { it.consume() }
                      overlay.held = event.changes.any { it.pressed } && event.type != PointerEventType.Exit
                      if (press || event.type == PointerEventType.Release || event.type == PointerEventType.Scroll ||
@@ -2436,10 +2501,10 @@ index 0000000..372d9ab
 +
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/MarqueeWebSession.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/MarqueeWebSession.kt
 new file mode 100644
-index 0000000..b60d50f
+index 0000000..abd3239
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/MarqueeWebSession.kt
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,189 @@
 +package com.nuvio.app.features.player.desktop
 +
 +import androidx.compose.runtime.*
@@ -2501,6 +2566,11 @@ index 0000000..b60d50f
 +}
 +
 +internal fun installMarqueeWebPlayer() {
++    com.nuvio.app.features.home.components.MarqueeInput.screenPointer = {
++        runCatching { java.awt.MouseInfo.getPointerInfo()?.location?.let { p ->
++            (p.x.toLong() shl 32) or (p.y.toLong() and 0xffffffffL)
++        } }.getOrNull()
++    }
 +    marqueeWebSurface = { id, modifier, muted, volume, start, manual, events ->
 +        key(id,manual) {
 +            MarqueeEmbed(id,modifier,if(muted) 0 else volume,start,manual,events)
@@ -2547,6 +2617,10 @@ index 0000000..b60d50f
 +            LaunchedEffect(Unit) { onFailure() }
 +        } else {
 +            var visible by remember { mutableStateOf(false) }
++            val profile = com.nuvio.app.features.profiles.ProfileRepository.activeProfileId
++            fun report(event:String) {
++                com.nuvio.app.features.home.MarqueeTrailerDiagnostics.record(profile,"WebView2",event)
++            }
 +            // A clipped native child can briefly report zero area during a Compose layout.
 +            // Mount once per source and never recreate its browser on a visibility bounce.
 +            var mounted by remember { mutableStateOf(false) }
@@ -2554,6 +2628,11 @@ index 0000000..b60d50f
 +                if (visible) mounted = true
 +                else if (mounted) {
 +                    delay(350)
++                    report("Preview left the visible area")
++                    onFailure()
++                } else {
++                    delay(2500)
++                    report("Not enough of the preview is visible")
 +                    onFailure()
 +                }
 +            }
@@ -2565,7 +2644,13 @@ index 0000000..b60d50f
 +                if (mounted) {
 +                    val session = remember { MarqueeWebSession().also { it.gain = gain.coerceIn(0,100) } }
 +                    SideEffect { session.gain = gain.coerceIn(0,100) }
-+                    DisposableEffect(session) { onDispose { session.stopped=true } }
++                    DisposableEffect(session) {
++                        report(if(manual) "Opening selected trailer" else if(detail==null) "Opening home preview" else "Opening detail trailer")
++                        onDispose {
++                            if (!session.stopped && session.position == 0) report("Closed before first frame")
++                            session.stopped=true
++                        }
++                    }
 +                    SwingPanel(factory={
 +                        val canvas=object:Canvas(){
 +                            var launched=false
@@ -2589,14 +2674,18 @@ index 0000000..b60d50f
 +                        while (!session.stopped) {
 +                            delay(100)
 +                            when(session.status){
-+                                -1 -> { onFailure();break }
++                                -1 -> { report("Player initialization or embed failed");onFailure();break }
 +                                1 -> if (session.position > 0 || manual) {
-+                                    if(!started){started=true;onReady()}
++                                    if(!started){started=true;report("Playback started");onReady()}
 +                                    if(session.position>0)onProgress(session.position.toLong())
 +                                }
 +                                2 -> { if(!manual){if(started) onEnded() else onFailure();break} }
 +                            }
-+                            if(!started && ++ticks > (if(manual) 300 else 200)){onFailure();break}
++                            if(!started && ++ticks > (if(manual) 300 else 200)){report("Timed out waiting for playback");onFailure();break}
++                        }
++                        if (session.stopped && !started) {
++                            report("Video surface removed during startup")
++                            onFailure()
 +                        }
 +                        session.stopped=true
 +                    }
@@ -2806,7 +2895,7 @@ index b03fd47..6bedc84 100644
  Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_setSubtitleDelayMs(
      JNIEnv * /* env */,
 diff --git a/composeApp/src/desktopMain/native/windows/player_bridge.cpp b/composeApp/src/desktopMain/native/windows/player_bridge.cpp
-index 153ddf9..917feb0 100644
+index 153ddf9..0a640e0 100644
 --- a/composeApp/src/desktopMain/native/windows/player_bridge.cpp
 +++ b/composeApp/src/desktopMain/native/windows/player_bridge.cpp
 @@ -3,6 +3,9 @@
@@ -3577,7 +3666,7 @@ index 153ddf9..917feb0 100644
  extern "C" JNIEXPORT void JNICALL
  Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_setSubtitleDelayMs(JNIEnv *, jobject, jlong handle, jint delayMs) {
      auto player = playerFromHandle(handle);
-@@ -3259,3 +3919,124 @@ Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_setSubtitleAppeara
+@@ -3259,3 +3919,126 @@ Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_setSubtitleAppeara
          shadowBlur
      );
  }
@@ -3593,9 +3682,11 @@ index 153ddf9..917feb0 100644
 +    int state=0, position=0;
 +    bool closed=false;
 +    static constexpr const wchar_t* page=L"https://com.roshi4.marqueedesktop/index.html";
++    RECT appliedBounds{};
 +    void size() {
 +        RECT r{};
-+        if(controller && GetClientRect(host,&r)) controller->put_Bounds(r);
++        if(controller && GetClientRect(host,&r) && !EqualRect(&r,&appliedBounds)
++            && SUCCEEDED(controller->put_Bounds(r))) appliedBounds=r;
 +    }
 +    void setup(ICoreWebView2Controller* c, std::weak_ptr<MarqueeEmbedState> weak) {
 +        controller=c;
