@@ -1403,6 +1403,30 @@ index edf800c..2355d6d 100644
          P2pSettingsRepository.onProfileChanged()
          UsenetRepository.onProfileChanged()
          HomeCatalogSettingsRepository.onProfileChanged()
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/AboutSettingsPage.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/AboutSettingsPage.kt
+index d3c879a..e690b6a 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/AboutSettingsPage.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/AboutSettingsPage.kt
+@@ -87,6 +87,19 @@ internal fun LazyListScope.aboutSettingsContent(
+                         isTablet = isTablet,
+                         onClick = onCheckForUpdatesClick,
+                     )
++                    val versions = com.nuvio.app.features.updater.AppUpdaterRepository.marqueeVersions
++                    if (versions != null && com.nuvio.app.features.updater.AppUpdaterPlatform.isSupported) {
++                        val visible = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
++                        SettingsGroupDivider(isTablet = isTablet)
++                        SettingsNavigationRow(
++                            title = "Manage versions",
++                            description = "Upgrade, downgrade or keep separate copies of Marquee",
++                            icon = SettingsSearchTarget.CheckForUpdates.icon,
++                            isTablet = isTablet,
++                            onClick = { visible.value = true },
++                        )
++                        if (visible.value) versions { visible.value = false }
++                    }
+                 }
+                 if (onTestUpdateBannerClick != null) {
+                     SettingsGroupDivider(isTablet = isTablet)
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PosterCustomizationSettingsPage.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PosterCustomizationSettingsPage.kt
 index 86f4eb2..4e4e807 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PosterCustomizationSettingsPage.kt
@@ -2284,6 +2308,18 @@ index 0ccebdd..1e7817e 100644
 +    val ended: () -> Unit, val failed: () -> Unit)
 +
 +internal var marqueeWebSurface: (@Composable (String, Modifier, Boolean, Int, Long, Boolean, WebEvents) -> Unit)? = null
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/updater/AppUpdaterRepository.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/updater/AppUpdaterRepository.kt
+index c962497..8de91cf 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/updater/AppUpdaterRepository.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/updater/AppUpdaterRepository.kt
+@@ -67,6 +67,7 @@ internal object AppUpdaterRepository {
+ 
+     internal var marqueeNotice: (() -> Pair<String, String>?)? = null
+     internal var marqueeLookup: (suspend () -> Result<AppUpdate>)? = null
++    internal var marqueeVersions: (@androidx.compose.runtime.Composable (() -> Unit) -> Unit)? = null
+     internal var marqueeConfigure: (() -> Unit)? = null
+ 
+     suspend fun getLatestChannelUpdate(channel: UpdateChannel): Result<AppUpdate> {
 diff --git a/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueeContinuityTest.kt b/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueeContinuityTest.kt
 index 5a5eb00..7fb74a3 100644
 --- a/composeApp/src/commonTest/kotlin/com/nuvio/app/features/home/MarqueeContinuityTest.kt
@@ -2351,10 +2387,20 @@ index 58b0c7e..8667738 100644
          val first = MarqueeSequence("a")
          val other = MarqueeSequence("b")
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/Main.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/Main.kt
-index 57978d5..e41d128 100644
+index 57978d5..7c3e44b 100644
 --- a/composeApp/src/desktopMain/kotlin/com/nuvio/app/Main.kt
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/Main.kt
-@@ -101,8 +101,8 @@ fun main(args: Array<String>) {
+@@ -78,6 +78,9 @@ private val log = Logger.withTag("DesktopMain")
+ fun main(args: Array<String>) {
+     com.nuvio.app.features.updater.AppUpdaterRepository.marqueeLookup =
+         com.nuvio.app.features.updater.MarqueeRelease::latest
++    com.nuvio.app.features.updater.AppUpdaterRepository.marqueeVersions = { close ->
++        com.nuvio.app.features.updater.MarqueeVersionsDialog(close)
++    }
+     com.nuvio.app.features.updater.AppUpdaterRepository.marqueeConfigure =
+         com.nuvio.app.features.updater.MarqueeUpdateVault::configure
+     com.nuvio.app.features.updater.AppUpdaterRepository.marqueeNotice =
+@@ -101,8 +104,8 @@ fun main(args: Array<String>) {
      // Load cached profile data synchronously so the profile color is available
      // on the very first Compose frame (matching Android's SharedPreferences behavior).
      ProfileRepository.loadCachedProfiles()
@@ -3189,6 +3235,424 @@ index c19f2ad..6e0a827 100644
                  }
              }
          }
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/MarqueeInstaller.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/MarqueeInstaller.kt
+index 4bebc52..b899268 100644
+--- a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/MarqueeInstaller.kt
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/MarqueeInstaller.kt
+@@ -70,7 +70,7 @@ internal fun validateMarqueeWindows(root: Path, version: String) {
+ 
+ internal fun marqueeLaunchMessage(current: String, last: String?, pending: String?): Pair<String,String>? {
+     val parts = pending?.split('|').orEmpty()
+-    if (parts.size == 3 && parts.take(2).all { it.matches(Regex("""[0-9]+\.[0-9]+\.[0-9]+""")) }) {
++    if (parts.size == 3 && parts.take(2).all { marqueeVersionPattern.matches(it) }) {
+         val (old, expected, log) = parts
+         if (current == expected) return "Update complete" to "Marquee $old → $current. The new version is running."
+         val info = if (log.matches(Regex("""Marquee-install-[0-9]+\.log"""))) " Installer log in the updates folder: $log" else ""
+@@ -149,14 +149,52 @@ internal object MarqueeInstaller {
+         Files.walk(path).use { it.sorted(Comparator.reverseOrder()).forEach { file -> Files.deleteIfExists(file) } }
+     }
+ 
+-    fun prepare(archive: Path, version: String, target: MarqueeTarget) {
+-        val root = currentRoot(target)
+-        val container = if (target == MarqueeTarget.Windows) root else root.parent
++    fun copies(): Path {
++        val home = Path.of(System.getProperty("user.home"))
++        val dir = (if (MarqueeTarget.current() == MarqueeTarget.Mac) home.resolve("Applications") else home)
++            .resolve("Marquee Versions")
++        Files.createDirectories(dir)
++        require(Files.isDirectory(dir, NOFOLLOW_LINKS))
++        return dir
++    }
++
++    fun checkSpaceForCopy(version: String): Path {
++        require(marqueeVersionPattern.matches(version))
++        val destination = copies().resolve("Marquee $version")
++        require(Files.notExists(destination, NOFOLLOW_LINKS)) {
++            "A folder for $version already exists. Open saved copies to view it."
++        }
++        return destination
++    }
++
++    fun saveRunningCopy(): Path {
++        val version = AppVersionConfig.DESKTOP_VERSION_NAME
++        val target = requireNotNull(MarqueeTarget.current())
++        val source = currentRoot(target)
++        val destination = checkSpaceForCopy(version)
++        val stage = Files.createTempDirectory(destination.parent, ".copy-")
++        try {
++            if (target == MarqueeTarget.Mac) {
++                val bundle = stage.resolve("Marquee.app")
++                command("/usr/bin/ditto", source.toString(), bundle.toString())
++                verifyMarker(bundle.resolve("Contents/Resources/$VERSION_MARKER"), version)
++                command("/usr/bin/codesign", "--verify", "--deep", "--strict", bundle.toString())
++            } else {
++                copyMarqueeWindows(source, stage, version)
++            }
++            return Files.move(stage, destination)
++        } finally { runCatching { erase(stage) } }
++    }
++
++    fun prepare(archive: Path, version: String, target: MarqueeTarget, separate: Boolean = false): Path {
++        val destination = if (separate) checkSpaceForCopy(version) else null
++        val root = destination ?: currentRoot(target)
++        val container = if (separate || target == MarqueeTarget.Mac) root.parent else root
+         require(Files.isWritable(container)) { "Move Marquee to a folder you can write to before updating." }
+         val stage = Files.createTempDirectory(container, ".marquee-stage-")
+         var backup: Path? = null
+         try {
+-            backup = Files.createTempDirectory(container, ".marquee-backup-")
++            if (!separate) backup = Files.createTempDirectory(container, ".marquee-backup-")
+             when (target) {
+                 MarqueeTarget.Windows -> {
+                     extractMarqueeZip(archive, stage)
+@@ -177,7 +215,9 @@ internal object MarqueeInstaller {
+                     } finally { runCatching { Files.deleteIfExists(mount) } }
+                 }
+             }
++            if (destination != null) return Files.move(stage, destination)
+             prepared[archive.toString()] = Prepared(root, stage, requireNotNull(backup), target, version)
++            return archive
+         } catch (e: Exception) {
+             runCatching { erase(stage) }
+             backup?.let { runCatching { erase(it) } }
+@@ -224,3 +264,25 @@ internal object MarqueeInstaller {
+         prepared.remove(path)
+     }
+ }
++
++internal fun copyMarqueeWindows(source: Path, stage: Path, version: String) {
++    validateMarqueeWindows(source, version)
++    for (name in marqueeWindowsEntries) {
++        val entry = source.resolve(name)
++        if (Files.notExists(entry, NOFOLLOW_LINKS)) continue
++        require(!stage.toRealPath().startsWith(entry.toRealPath()))
++        Files.walk(entry).use { stream ->
++            stream.forEach { file ->
++                val attributes = Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes::class.java, NOFOLLOW_LINKS)
++                require(!attributes.isSymbolicLink && !attributes.isOther) { "Unsupported link in application folder." }
++                val dest = stage.resolve(source.relativize(file))
++                if (attributes.isDirectory) Files.createDirectory(dest)
++                else {
++                    require(attributes.isRegularFile)
++                    Files.copy(file, dest, NOFOLLOW_LINKS)
++                }
++            }
++        }
++    }
++    validateMarqueeWindows(stage, version)
++}
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/MarqueeRelease.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/MarqueeRelease.kt
+index f1e8bf6..63de34f 100644
+--- a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/MarqueeRelease.kt
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/MarqueeRelease.kt
+@@ -4,6 +4,7 @@ package com.nuvio.app.features.updater
+ import com.nuvio.app.core.build.AppVersionConfig
+ import com.nuvio.app.core.storage.DesktopStorage
+ import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.ensureActive
+ import kotlinx.coroutines.withContext
+ import kotlinx.serialization.json.Json
+ import java.net.URI
+@@ -52,19 +53,26 @@ internal data class VerifiedMarqueeAsset(val id: Long, val sha256: String, val s
+ internal fun marqueeReleaseName(version: String, target: MarqueeTarget): String =
+     "Marquee-${VersionUtils.normalize(version)}-${target.assetSuffix}"
+ 
++internal val marqueeVersionPattern = Regex("""[0-9]+\.[0-9]+\.[0-9]+(?:-(?:preview|beta|rc)\.[0-9]+)?""")
++
+ internal fun selectMarqueeRelease(releases: List<GitHubReleaseDto>, target: MarqueeTarget): AppUpdate? =
++    marqueeCatalogue(releases.filterNot { it.prerelease || '-' in it.tagName.orEmpty() }, target).firstOrNull()
++
++internal fun marqueeCatalogue(releases: List<GitHubReleaseDto>, target: MarqueeTarget): List<AppUpdate> =
+     releases.filter {
+-        !it.draft && !it.prerelease && it.tagName?.matches(Regex("""v[0-9]+\.[0-9]+\.[0-9]+""")) == true
+-    }.sortedByDescending { VersionUtils.parse(it.tagName) }.firstNotNullOfOrNull { release ->
++        val tag = it.tagName.orEmpty()
++        !it.draft && tag.startsWith("v") && marqueeVersionPattern.matches(tag.drop(1)) &&
++            VersionUtils.parse(tag) != null && (!it.prerelease || '-' in tag)
++    }.sortedByDescending { VersionUtils.parse(it.tagName) }.mapNotNull { release ->
+         val tag = requireNotNull(release.tagName)
+-        val asset = release.assets.singleOrNull { it.name == marqueeReleaseName(tag, target) } ?: return@firstNotNullOfOrNull null
+-        val id = asset.id?.takeIf { it > 0 } ?: return@firstNotNullOfOrNull null
+-        val digest = asset.digest?.takeIf { it.matches(Regex("""sha256:[0-9a-f]{64}""")) } ?: return@firstNotNullOfOrNull null
+-        val size = asset.size?.takeIf { it in 1..MARQUEE_MAX_ASSET } ?: return@firstNotNullOfOrNull null
++        val asset = release.assets.singleOrNull { it.name == marqueeReleaseName(tag, target) } ?: return@mapNotNull null
++        val id = asset.id?.takeIf { it > 0 } ?: return@mapNotNull null
++        val digest = asset.digest?.takeIf { it.matches(Regex("""sha256:[0-9a-f]{64}""")) } ?: return@mapNotNull null
++        val size = asset.size?.takeIf { it in 1..MARQUEE_MAX_ASSET } ?: return@mapNotNull null
+         AppUpdate(tag, release.name ?: "Marquee $tag", release.body.orEmpty(),
+             "https://github.com/$MARQUEE_REPO/releases/tag/$tag", asset.name,
+             VerifiedMarqueeAsset(id, digest.removePrefix("sha256:"), size).descriptor, size)
+-    }
++    }.distinctBy { it.tag }
+ 
+ internal object MarqueeRelease {
+     private val json = Json { ignoreUnknownKeys = true }
+@@ -87,18 +95,33 @@ internal object MarqueeRelease {
+     private fun authError() = IllegalStateException(
+         "Private release access required. Open Settings → Layout → Poster Card Style → Marquee → Configure updater. Use a read-only repository token."
+     )
++    private fun page(number: Int): List<GitHubReleaseDto> {
++        val response = client.send(request(URI("$MARQUEE_API/releases?per_page=100&page=$number"),
++            "application/vnd.github+json", credentials()), HttpResponse.BodyHandlers.ofString())
++        when (response.statusCode()) {
++            401, 404 -> throw authError()
++            403, 429 -> error("GitHub refused the request. Check repository access or try again later.")
++            200 -> Unit
++            else -> error("Marquee release check failed (HTTP ${response.statusCode()}).")
++        }
++        return json.decodeFromString<List<GitHubReleaseDto>>(response.body())
++    }
++
++    suspend fun catalogue(): List<AppUpdate> = withContext(Dispatchers.IO) {
++        val releases = mutableListOf<GitHubReleaseDto>()
++        var number = 1
++        do {
++            coroutineContext.ensureActive()
++            val batch = page(number++)
++            releases.addAll(batch)
++        } while (batch.size == 100)
++        marqueeCatalogue(releases, requireNotNull(MarqueeTarget.current()))
++    }
++
+     suspend fun latest(): Result<AppUpdate> = withContext(Dispatchers.IO) {
+         runCatching {
+-            val response = client.send(request(URI("$MARQUEE_API/releases?per_page=30"), "application/vnd.github+json", credentials()),
+-                HttpResponse.BodyHandlers.ofString())
+-            when (response.statusCode()) {
+-                401, 403, 404 -> throw authError()
+-                200 -> Unit
+-                else -> error("Marquee update check failed (HTTP ${response.statusCode()}).")
+-            }
+             val target = MarqueeTarget.current() ?: error("This platform is not supported by the Marquee updater.")
+-            selectMarqueeRelease(json.decodeFromString<List<GitHubReleaseDto>>(response.body()), target)
+-                ?: throw NoChannelReleaseException()
++            selectMarqueeRelease(page(1), target) ?: throw NoChannelReleaseException()
+         }
+     }
+ 
+@@ -121,13 +144,24 @@ internal object MarqueeRelease {
+         return download
+     }
+ 
+-    suspend fun download(descriptor: String, name: String, progress: (Long, Long?) -> Unit): Result<String> =
++    suspend fun download(descriptor: String, name: String, progress: (Long, Long?) -> Unit,
++        selection: AppUpdate? = null, separate: Boolean = false): Result<String> =
+         withContext(Dispatchers.IO) {
+             runCatching {
+                 val target = MarqueeTarget.current() ?: error("Unsupported platform.")
+-                val pattern = Regex("""Marquee-([0-9]+\.[0-9]+\.[0-9]+)-""" + Regex.escape(target.assetSuffix))
+-                val version = requireNotNull(pattern.matchEntire(name)) { "Wrong Marquee update platform." }.groupValues[1]
+-                require(VersionUtils.isRemoteNewer(version, AppVersionConfig.DESKTOP_VERSION_NAME)) { "Update is not newer." }
++                val version = name.removePrefix("Marquee-").removeSuffix("-" + target.assetSuffix)
++                require(marqueeVersionPattern.matches(version) && name == marqueeReleaseName(version,target)) {
++                    "Wrong Marquee update platform."
++                }
++                if (selection == null) {
++                    require(!separate && '-' !in version && VersionUtils.isRemoteNewer(version, AppVersionConfig.DESKTOP_VERSION_NAME)) {
++                        "Automatic updates require a newer stable release."
++                    }
++                } else {
++                    require(selection.tag == "v$version" && selection.assetUrl == descriptor && selection.assetName == name)
++                    require(separate || version != AppVersionConfig.DESKTOP_VERSION_NAME)
++                }
++                if (separate) MarqueeInstaller.checkSpaceForCopy(version)
+                 val asset = VerifiedMarqueeAsset.parse(descriptor)
+                 val directory = updateDirectory(DesktopStorage.rootDir)
+                 val partial = Files.createTempFile(directory, "Marquee-", ".part")
+@@ -139,6 +173,7 @@ internal object MarqueeRelease {
+                             val buffer = ByteArray(128 * 1024)
+                             var total = 0L
+                             while (true) {
++                                coroutineContext.ensureActive()
+                                 val n = input.read(buffer)
+                                 if (n < 0) break
+                                 total += n
+@@ -156,8 +191,14 @@ internal object MarqueeRelease {
+                     val destination = directory.resolve("verified-${java.util.UUID.randomUUID()}-$name")
+                     Files.move(partial, destination)
+                     try {
+-                        MarqueeInstaller.prepare(destination, version, target)
+-                        destination.toString()
++                        coroutineContext.ensureActive()
++                        if (separate) {
++                            try { MarqueeInstaller.prepare(destination, version, target, true).toString() }
++                            finally { runCatching { Files.deleteIfExists(destination) } }
++                        } else {
++                            MarqueeInstaller.prepare(destination, version, target)
++                            destination.toString()
++                        }
+                     } catch (e: Exception) {
+                         Files.deleteIfExists(destination)
+                         throw e
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/MarqueeVersions.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/MarqueeVersions.kt
+new file mode 100644
+index 0000000..cda9f60
+--- /dev/null
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/MarqueeVersions.kt
+@@ -0,0 +1,163 @@
++// Marquee GPL-3.0
++package com.nuvio.app.features.updater
++
++import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.lazy.items
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.selection.selectable
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material3.*
++import androidx.compose.runtime.*
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.semantics.Role
++import androidx.compose.ui.unit.dp
++import kotlinx.coroutines.*
++import java.awt.Desktop
++
++@Composable
++internal fun MarqueeVersionsDialog(close: () -> Unit) {
++    val running = AppUpdaterPlatform.currentVersionName
++    val scope = rememberCoroutineScope()
++    var releases by remember { mutableStateOf(emptyList<AppUpdate>()) }
++    var selected by remember { mutableStateOf<AppUpdate?>(null) }
++    var confirm by remember { mutableStateOf(false) }
++    var loading by remember { mutableStateOf(true) }
++    var request by remember { mutableStateOf(0) }
++    var busy by remember { mutableStateOf(false) }
++    var message by remember { mutableStateOf("") }
++    var progress by remember { mutableStateOf(-1) }
++    var problem by remember { mutableStateOf("") }
++    LaunchedEffect(request) {
++        loading = true
++        problem = ""
++        try {
++            releases = MarqueeRelease.catalogue()
++            if (releases.isEmpty()) problem = "No verified releases found for this computer."
++        } catch (e: CancellationException) { throw e }
++        catch (e: Exception) { problem = e.message ?: "Could not load releases." }
++        finally { loading = false }
++    }
++    fun perform(label: String, action: suspend () -> String) {
++        if (busy) return
++        busy = true
++        progress = -1
++        message = label
++        confirm = false
++        scope.launch {
++            try { message = action() }
++            catch (e: CancellationException) { throw e }
++            catch (e: Exception) { message = e.message ?: "Unable to finish. Check disk space and permissions." }
++            finally { busy = false }
++        }
++    }
++    fun install(update: AppUpdate, separate: Boolean) {
++        perform("Downloading Marquee ${update.tag}…") {
++            val path = MarqueeRelease.download(update.assetUrl,update.assetName,{ bytes,total ->
++                if (total != null && total > 0) progress = (bytes * 100 / total).toInt()
++            },update,separate).getOrThrow()
++            if (separate) "Saved to $path. Close this copy before opening another."
++            else {
++                try {
++                    currentCoroutineContext().ensureActive()
++                    AppUpdaterPlatform.installDownloadedUpdate(path).getOrThrow()
++                    "Restarting Marquee…"
++                } catch (e: Exception) {
++                    AppUpdaterPlatform.deleteDownloadedUpdate(path)
++                    throw e
++                }
++            }
++        }
++    }
++    val choice = selected
++    val downgrade = choice != null && VersionUtils.isRemoteNewer(running, choice.tag)
++    val verb = if (downgrade) "Downgrade" else "Upgrade"
++    AlertDialog(
++        onDismissRequest = { if (!busy) { if (confirm) confirm = false else close() } },
++        title = { Text(if (confirm) "$verb Marquee?" else "Manage versions") },
++        text = {
++            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                Text("Running  •  $running", style = MaterialTheme.typography.titleMedium)
++                if (busy) {
++                    Text(if (progress == 100) "Verifying and preparing files…" else message)
++                    if (progress < 0 || progress == 100) LinearProgressIndicator(Modifier.fillMaxWidth())
++                    else {
++                        LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
++                        Text("$progress%")
++                    }
++                } else if (confirm && choice != null) {
++                    Text("Replace $running with ${choice.tag} and restart? Save a running copy first if you want to keep both.")
++                    if (downgrade) Text("Older releases may lack this version picker or change shared settings. Back up your profile before downgrading.")
++                } else {
++                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
++                        TextButton(onClick = {
++                            perform("Saving the running version…") {
++                                val path = withContext(Dispatchers.IO) { MarqueeInstaller.saveRunningCopy() }
++                                "Saved to $path"
++                            }
++                        }) { Text("Save running copy") }
++                        TextButton(onClick = {
++                            perform("Opening saved copies…") {
++                                withContext(Dispatchers.IO) {
++                                    val folder = MarqueeInstaller.copies()
++                                    runCatching { Desktop.getDesktop().open(folder.toFile()) }
++                                    folder.toString()
++                                }
++                            }
++                        }) { Text("Open saved copies") }
++                    }
++                    if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.primary)
++                    Text("Published releases", style = MaterialTheme.typography.titleSmall)
++                    if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
++                    else if (problem.isNotEmpty()) {
++                        Text(problem, color = MaterialTheme.colorScheme.error)
++                        Row {
++                            TextButton(onClick = { MarqueeUpdateVault.configure() }) { Text("Configure access") }
++                            TextButton(onClick = { request++ }) { Text("Retry") }
++                        }
++                    } else {
++                        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 196.dp)) {
++                            items(releases, key = { it.tag }) { release ->
++                                val active = choice == release
++                                val current = VersionUtils.normalize(release.tag) == running
++                                val label = when {
++                                    current -> "Running"
++                                    '-' in release.tag -> "Preview"
++                                    else -> "Stable"
++                                }
++                                Row(Modifier.fillMaxWidth().selectable(active, role = Role.RadioButton, onClick = {
++                                    selected = release
++                                    message = ""
++                                }).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
++                                    RadioButton(selected = active, onClick = null)
++                                    Spacer(Modifier.width(12.dp))
++                                    Text(release.tag, Modifier.weight(1f))
++                                    Text("$label  •  ${(release.assetSizeBytes ?: 0L)/1_000_000} MB",
++                                        style = MaterialTheme.typography.bodySmall)
++                                }
++                            }
++                        }
++                    }
++                    Text("Copies share your profile and settings. Run one at a time. GitHub Actions builds appear here only after publication.",
++                        style = MaterialTheme.typography.bodySmall)
++                    if (choice != null) {
++                        Button(onClick = { install(choice, true) }, modifier = Modifier.fillMaxWidth()) {
++                            Text("Install ${choice.tag} separately")
++                        }
++                        if (VersionUtils.normalize(choice.tag) != running) {
++                            OutlinedButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) {
++                                Text("$verb this copy to ${choice.tag}")
++                            }
++                        }
++                    }
++                }
++            }
++        },
++        confirmButton = {
++            if (confirm && choice != null) Button(onClick = { install(choice, false) }) { Text("$verb and restart") }
++            else TextButton(enabled = !busy, onClick = close) { Text("Done") }
++        },
++        dismissButton = { if (confirm) TextButton(onClick = { confirm = false }) { Text("Cancel") } }
++    )
++}
 diff --git a/composeApp/src/desktopMain/native/macos/player_bridge.mm b/composeApp/src/desktopMain/native/macos/player_bridge.mm
 index b03fd47..6bedc84 100644
 --- a/composeApp/src/desktopMain/native/macos/player_bridge.mm
@@ -10863,6 +11327,45 @@ index 076d5c4..bb93df8 100644
 +        assertEquals(listOf(2160,1440,1080,720,480),marqueeProbeOrder(routes).map { it.height })
 +        assertEquals(routes.toSet(),marqueeProbeOrder(routes).toSet())
 +        assertTrue(marqueeProbeOrder(emptyList()).isEmpty())
++    }
+ }
+diff --git a/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/home/MarqueeUpdaterTest.kt b/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/home/MarqueeUpdaterTest.kt
+index 73232e0..0e97504 100644
+--- a/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/home/MarqueeUpdaterTest.kt
++++ b/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/home/MarqueeUpdaterTest.kt
+@@ -79,4 +79,34 @@ class MarqueeUpdaterTest {
+             Files.walk(temp).use { it.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+         }
+     }
++
++    @Test fun catalogueIncludesOlderAndPreviewButAutoIsStableOnly() {
++        val windows = MarqueeTarget.Windows
++        fun entry(v: String) = release(v, asset(v, windows))
++        val rows = listOf(entry("0.9.1"),entry("0.10.0-preview.2").copy(prerelease=true),
++            entry("0.10.0-preview.11"),entry("0.9.4"),entry("0.9.4"),
++            entry("0.9.9").copy(draft=true), entry("0.8.2").copy(prerelease=true),
++            entry("../bad"), release("0.9.8",asset("0.9.8",windows,null)))
++        assertEquals(listOf("v0.10.0-preview.11","v0.10.0-preview.2","v0.9.4","v0.9.1"),
++            marqueeCatalogue(rows,windows).map { it.tag })
++        assertEquals("v0.9.4",selectMarqueeRelease(rows,windows)?.tag)
++        assertTrue(marqueeCatalogue(rows,MarqueeTarget.Mac).isEmpty())
++        assertEquals("Update complete",marqueeLaunchMessage("0.9.4",null,"0.10.0-preview.7|0.9.4|Marquee-install-123.log")?.first)
++    }
++
++    @Test fun keepsSeparateCopyWithoutCopyingOtherFilesOrOverwriting() {
++        val base = Files.createTempDirectory("marquee-copy")
++        try {
++            val source = Files.createDirectory(base.resolve("source"))
++            val stage = Files.createDirectory(base.resolve("copy"))
++            extractMarqueeZip(zip(base, "Nuvio.exe", "app/test.jar", "runtime/java", "MARQUEE-VERSION.txt"),source)
++            Files.writeString(source.resolve("private.txt"),"test")
++            copyMarqueeWindows(source,stage,"0.7.1")
++            validateMarqueeWindows(stage,"0.7.1")
++            assertTrue(Files.notExists(stage.resolve("private.txt")))
++            assertFails { copyMarqueeWindows(source,stage,"0.7.1") }
++            assertFails { copyMarqueeWindows(source,stage,"0.8.1") }
++            validateMarqueeWindows(source,"0.7.1")
++        } finally { base.toFile().deleteRecursively() }
 +    }
  }
 diff --git a/composeApp/src/fullCommonMain/kotlin/com/nuvio/app/features/trailer/InAppYouTubeExtractor.kt b/composeApp/src/fullCommonMain/kotlin/com/nuvio/app/features/trailer/InAppYouTubeExtractor.kt
