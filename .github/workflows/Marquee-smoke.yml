@@ -22,13 +22,49 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 52078885418
-          name: Marquee-0.10.0-preview.7-Windows-x64
+          run-id: 52081550721
+          name: Marquee-0.10.0-preview.8-Windows-x64
           path: package
+      - name: Save a separate copy and verify it cannot overwrite another version
+        shell: pwsh
+        run: |
+          @'
+          import com.nuvio.app.features.updater.*;
+          import java.nio.file.*;
+          import java.util.zip.*;
+          public class VersionsCheck {
+            public static void main(String[] args) throws Exception {
+              var installer = MarqueeInstaller.INSTANCE;
+              var copy = installer.saveRunningCopy();
+              if (!Files.exists(copy.resolve("Nuvio.exe")) || !Files.readString(copy.resolve("MARQUEE-VERSION.txt")).trim().equals("0.10.0-preview.8")) throw new AssertionError(copy);
+              try {
+                installer.saveRunningCopy();
+                throw new AssertionError("Duplicate should fail");
+              } catch (IllegalArgumentException expected) {}
+              var archive = Files.createTempFile("fixture",".zip");
+              try (var out = new ZipOutputStream(Files.newOutputStream(archive))) {
+                for (String name : new String[]{"Nuvio.exe","app/a","runtime/b","MARQUEE-VERSION.txt"}) {
+                  out.putNextEntry(new ZipEntry(name));
+                  out.write("0.9.5".getBytes());
+                  out.closeEntry();
+                }
+              }
+              var older = installer.prepare(archive,"0.9.5",MarqueeTarget.Windows,true);
+              if (!Files.isRegularFile(older.resolve("Nuvio.exe")) || !Files.readString(older.resolve("MARQUEE-VERSION.txt")).equals("0.9.5")) throw new AssertionError(older);
+              if (Files.mismatch(copy.resolve("Nuvio.exe"), Path.of(System.getProperty("jpackage.app-path"))) != -1) throw new AssertionError("Original changed");
+              System.out.println("PASS: side-by-side folders and duplicate protection");
+            }
+          }
+          '@ | Set-Content testing/VersionsCheck.java
+          $classpath = "$pwd/package/app/*;$pwd/testing"
+          javac -proc:none -classpath $classpath testing/VersionsCheck.java
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          java "-Duser.home=$pwd/sandbox" "-Djpackage.app-path=$pwd/package/Nuvio.exe" -classpath $classpath VersionsCheck
+          if($LASTEXITCODE){exit $LASTEXITCODE}
       - name: Start packaged Marquee in a clean Windows profile
         shell: pwsh
         run: |
-          $exe = Get-Item 'package/Nuvio.exe'
+          $exe = Get-Item 'sandbox/Marquee Versions/Marquee 0.10.0-preview.8/Nuvio.exe'
           $proc = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru
           try {
             for($i=0;$i -lt 60;$i++){
